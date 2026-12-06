@@ -1,0 +1,1495 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>T3 Code · 2026 Year in Review Prototype</title>
+  <style>
+    :root {
+      --ui-bg: var(--background, #09090b);
+      --ui-fg: var(--foreground, #f1f3f7);
+      --ui-muted: var(--muted-foreground, #a3a3a3);
+      --ui-border: var(--border, rgba(255, 255, 255, 0.1));
+      --ui-surface: var(--card, #111113);
+      --ui-radius: var(--radius, 10px);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: var(--font-sans);
+      color: var(--ui-fg);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .proto-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+    }
+
+    /* Controls toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius);
+      background: var(--ui-surface);
+      font-size: 12px;
+    }
+
+    .toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--ui-border);
+      background: color-mix(in srgb, var(--ui-fg) 4%, transparent);
+    }
+
+    .seg button, .btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ui-muted);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+
+    .seg button:hover, .btn:hover {
+      color: var(--ui-fg);
+    }
+
+    .seg button[aria-pressed="true"] {
+      background: color-mix(in srgb, var(--ui-fg) 13%, transparent);
+      color: var(--ui-fg);
+    }
+
+    .btn {
+      border: 1px solid var(--ui-border);
+      color: var(--ui-fg);
+      background: color-mix(in srgb, var(--ui-fg) 4%, transparent);
+    }
+
+    .btn:hover {
+      background: color-mix(in srgb, var(--ui-fg) 10%, transparent);
+    }
+
+    .btn-primary {
+      background: var(--ui-fg);
+      color: var(--ui-bg);
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover {
+      opacity: 0.9;
+      color: var(--ui-bg);
+      background: var(--ui-fg);
+    }
+
+    .file-input { display: none; }
+
+    .status-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ui-muted);
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--ui-border);
+    }
+
+    /* Exportable card container (16:9 native ratio) */
+    .card-stage {
+      width: 100%;
+    }
+
+    .recap-card {
+      --c-bg: #000000;
+      --c-surface: #0b0b0d;
+      --c-surface-2: #121215;
+      --c-fg: #f1f3f7;
+      --c-muted: #9a9aa2;
+      --c-subtle: #6e6e77;
+      --c-border: rgba(255, 255, 255, 0.09);
+      --c-border-strong: rgba(255, 255, 255, 0.16);
+      --c-codex: #f1f3f7;
+      --c-grok: #b5b7bd;
+      --c-success: #4ade80;
+      --c-success-bg: rgba(74, 222, 128, 0.10);
+
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      min-height: 390px;
+      background: var(--c-bg);
+      color: var(--c-fg);
+      border: 1px solid var(--c-border-strong);
+      border-radius: 14px;
+      padding: 22px 24px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 18px 42px -24px rgba(0, 0, 0, 0.65);
+    }
+
+    .recap-card[data-theme="light"] {
+      --c-bg: #fcfcfc;
+      --c-surface: #ffffff;
+      --c-surface-2: #f4f4f5;
+      --c-fg: #18181b;
+      --c-muted: #63636c;
+      --c-subtle: #8b8b94;
+      --c-border: #e4e4e7;
+      --c-border-strong: #d4d4d8;
+      --c-codex: #18181b;
+      --c-grok: #52525b;
+      --c-success: #15803d;
+      --c-success-bg: rgba(21, 128, 61, 0.09);
+      box-shadow: 0 14px 32px -20px rgba(0, 0, 0, 0.16);
+    }
+
+    /* Subtle native accent glow anchored to top provider */
+    .card-glow {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.11;
+      background: radial-gradient(60% 70% at 88% 8%, var(--top-provider-color, #d97757), transparent 72%);
+    }
+
+    .recap-card[data-theme="light"] .card-glow {
+      opacity: 0.07;
+    }
+
+    .card-header {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 1;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface-2);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      color: var(--c-fg);
+    }
+
+    .brand-title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--c-muted);
+      margin-left: 4px;
+      font-weight: 400;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .archetype-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface);
+      color: var(--c-fg);
+    }
+
+    .range-label {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--c-muted);
+    }
+
+    /* Variant A: Bento Grid */
+    .layout-bento {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 1.25fr 1fr;
+      grid-template-rows: auto auto;
+      gap: 10px;
+      margin: 12px 0 10px;
+      flex: 1;
+    }
+
+    /* Variant B: Editorial Split */
+    .layout-editorial {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 1.05fr 1.25fr;
+      gap: 14px;
+      margin: 12px 0 10px;
+      flex: 1;
+    }
+
+    .panel {
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-radius: 10px;
+      padding: 13px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+    }
+
+    .kicker {
+      font-size: 10px;
+      font-weight: 500;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--c-muted);
+      margin-bottom: 4px;
+    }
+
+    .hero-number {
+      font-family: var(--font-mono);
+      font-size: clamp(26px, 4.4vw, 36px);
+      font-weight: 650;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      color: var(--c-fg);
+    }
+
+    .hero-unit {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--c-muted);
+      margin-left: 5px;
+      letter-spacing: 0;
+    }
+
+    .token-breakdown {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--c-muted);
+    }
+
+    .token-breakdown strong {
+      color: var(--c-fg);
+      font-weight: 600;
+    }
+
+    .cost-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 8px;
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid var(--c-border);
+      font-size: 11px;
+    }
+
+    .cost-main {
+      font-family: var(--font-mono);
+      color: var(--c-fg);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .savings-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--c-success);
+      background: var(--c-success-bg);
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .equiv-line {
+      font-size: 11px;
+      color: var(--c-muted);
+      margin-top: 6px;
+    }
+
+    /* Share bar (matching T3 Code UsageShareBar) */
+    .share-bar {
+      display: flex;
+      height: 7px;
+      width: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      gap: 2px;
+      margin: 8px 0 9px;
+      background: var(--c-surface-2);
+    }
+
+    .share-seg {
+      height: 100%;
+      border-radius: 999px;
+      min-width: 3px;
+    }
+
+    .provider-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .provider-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      gap: 8px;
+    }
+
+    .provider-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .provider-pct {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--c-muted);
+      flex-shrink: 0;
+    }
+
+    .top-model-line {
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid var(--c-border);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+    }
+
+    .model-id {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--c-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Monthly sparkbar */
+    .spark-wrap {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      align-items: end;
+      gap: 4px;
+      height: 44px;
+      margin-top: 8px;
+    }
+
+    .spark-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      height: 100%;
+      gap: 3px;
+    }
+
+    .spark-bar {
+      width: 100%;
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--c-fg) 22%, transparent);
+      min-height: 2px;
+    }
+
+    .spark-bar.is-peak {
+      background: var(--top-provider-color, #d97757);
+    }
+
+    .spark-lbl {
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      color: var(--c-subtle);
+      line-height: 1;
+    }
+
+    .peak-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      margin-top: 4px;
+    }
+
+    .peak-meta strong {
+      font-family: var(--font-mono);
+      color: var(--c-fg);
+    }
+
+    .peak-meta span {
+      color: var(--c-muted);
+    }
+
+    /* Mini KPI triple */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .kpi-cell {
+      background: var(--c-surface-2);
+      border: 1px solid var(--c-border);
+      border-radius: 8px;
+      padding: 8px 9px;
+    }
+
+    .kpi-val {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 650;
+      color: var(--c-fg);
+      letter-spacing: -0.02em;
+    }
+
+    .kpi-lbl {
+      font-size: 10px;
+      color: var(--c-muted);
+      margin-top: 2px;
+    }
+
+    /* Editorial right stack */
+    .ed-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    /* Coverage footer inside PNG */
+    .card-footer {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--c-border);
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--c-subtle);
+    }
+
+    .coverage-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .coverage-text strong {
+      color: var(--c-muted);
+      font-weight: 500;
+    }
+
+    /* Modal footer note (outside exported PNG) */
+    .modal-footer-note {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: var(--ui-radius);
+      border: 1px solid var(--ui-border);
+      background: var(--ui-surface);
+      font-size: 11.5px;
+      color: var(--ui-muted);
+      line-height: 1.45;
+    }
+
+    .modal-footer-note code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ui-fg);
+      background: color-mix(in srgb, var(--ui-fg) 8%, transparent);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Seasonal trigger mockup strip */
+    .entry-preview {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 12px;
+      border-radius: var(--ui-radius);
+      border: 1px dashed var(--ui-border);
+      background: color-mix(in srgb, var(--ui-fg) 3%, transparent);
+      font-size: 12px;
+    }
+
+    .entry-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .entry-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #d97757;
+      flex-shrink: 0;
+    }
+
+    .entry-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ui-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .toast {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: #4ade80;
+    }
+
+    @media (max-width: 620px) {
+      .recap-card {
+        aspect-ratio: auto;
+        padding: 16px;
+      }
+      .layout-bento, .layout-editorial {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Controls bar (not included in exported PNG) -->
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <div class="seg" role="group" aria-label="Layout variant">
+          <button id="btn-bento" type="button" aria-pressed="true">A · Bento</button>
+          <button id="btn-editorial" type="button" aria-pressed="false">B · Editorial</button>
+        </div>
+        <div class="seg" role="group" aria-label="Card theme">
+          <button id="btn-dark" type="button" aria-pressed="true">Dark</button>
+          <button id="btn-light" type="button" aria-pressed="false">Light</button>
+        </div>
+        <button id="btn-usd" class="btn" type="button" aria-pressed="true">USD: Shown</button>
+      </div>
+
+      <div class="toolbar-group">
+        <span id="data-badge" class="status-pill">2026 Demo</span>
+        <button id="btn-demo" class="btn" type="button" style="display:none">Reset demo</button>
+        <label class="btn" for="cache-file">Load ~/.t3 cache</label>
+        <input id="cache-file" class="file-input" type="file" accept=".json" />
+        <button id="btn-copy-png" class="btn" type="button">Copy PNG</button>
+        <button id="btn-download-png" class="btn btn-primary" type="button">Download PNG</button>
+      </div>
+    </div>
+
+    <!-- Main exportable 1200x675 card -->
+    <div class="card-stage">
+      <div id="recap-card" class="recap-card" data-theme="dark"></div>
+    </div>
+
+    <!-- Modal footer (outside exported PNG) -->
+    <div class="modal-footer-note">
+      <div>
+        <strong>Retention notice:</strong> Claude Code prunes transcripts after 30 days and T3 Code keeps 92 days by default. Set <code>"usageHistoryRetentionDays": 365</code> in <code>settings.json</code> to capture full-year history for 2027.
+      </div>
+      <span id="export-toast" class="toast"></span>
+    </div>
+
+    <!-- Discreet seasonal entry point preview in Usage -->
+    <div class="entry-preview">
+      <div class="entry-left">
+        <span class="entry-dot"></span>
+        <span class="entry-tag">Usage entry (Dec–Jan)</span>
+        <span style="color: var(--ui-fg); font-weight: 500;">Your 2026 Year in Review is ready</span>
+        <span style="color: var(--ui-muted); font-size: 11.5px;">· 5 providers on disk</span>
+      </div>
+      <span class="status-pill">Cmd+K → Year in Review</span>
+    </div>
+  </div>
+
+  <script>
+    const PROVIDER_META = {
+      codex:       { label: "Codex",       colorDark: "#f1f3f7", colorLight: "#18181b" },
+      claude:      { label: "Claude Code", colorDark: "#d97757", colorLight: "#d97757" },
+      antigravity: { label: "Antigravity", colorDark: "#8c7bd1", colorLight: "#7c68c4" },
+      opencode:    { label: "OpenCode",    colorDark: "#5b9bbd", colorLight: "#3b82a6" },
+      cursor:      { label: "Cursor",      colorDark: "#8b8b8b", colorLight: "#71717a" },
+      grok:        { label: "Grok Build",  colorDark: "#b5b7bd", colorLight: "#52525b" },
+      pi:          { label: "Pi",          colorDark: "#4d9f8a", colorLight: "#3a8572" },
+      muse:        { label: "Muse Code",   colorDark: "#3b82f6", colorLight: "#0866ff" },
+    };
+
+    const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+    // Realistic multi-provider 2026 dataset with honest retention differences
+    const DEMO_DATA = {
+      sourceLabel: "2026 Demo",
+      year: 2026,
+      dateSpan: "Jan 4 – Dec 6, 2026",
+      totalTokens: 4_820_400_000,
+      uncachedInput: 312_100_000,
+      cachedInput: 4_190_200_000,
+      cacheCreation: 146_800_000,
+      outputTokens: 171_300_000,
+      costUsd: 3418.40,
+      cacheSavingsUsd: 14892.10,
+      activeDays: 214,
+      longestStreak: 29,
+      sessions: 1428,
+      topModel: { name: "claude-opus-5-5", provider: "claude", share: 0.34, tokens: 1_638_936_000 },
+      providers: [
+        { key: "codex",       tokens: 1_880_000_000, share: 0.39, from: "Jan 4",  to: "Dec 6", partial: false },
+        { key: "claude",      tokens: 1_494_000_000, share: 0.31, from: "Sep 7",  to: "Dec 6", partial: true  },
+        { key: "antigravity", tokens:   771_000_000, share: 0.16, from: "Jun 3",  to: "Dec 6", partial: false },
+        { key: "opencode",    tokens:   434_000_000, share: 0.09, from: "Feb 12", to: "Dec 6", partial: false },
+        { key: "cursor",      tokens:   241_400_000, share: 0.05, from: "Sep 7",  to: "Dec 6", partial: true  },
+      ],
+      monthlyTokens: [185, 220, 260, 295, 340, 390, 415, 455, 580, 668, 812, 200].map(v => v * 1e6),
+      peakMonthIdx: 10,
+      peakDay: { label: "Nov 18", tokens: 74_200_000 },
+    };
+
+    let state = {
+      layout: "bento",
+      theme: window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark",
+      showUsd: true,
+      data: DEMO_DATA,
+    };
+
+    function fmtTokens(n) {
+      if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+      if (n >= 1e6) return (n / 1e6).toFixed(n >= 100e6 ? 0 : 1) + "M";
+      if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+      return String(Math.round(n));
+    }
+
+    function fmtUsd(n) {
+      if (!Number.isFinite(n) || n <= 0) return "$0";
+      if (n >= 1000) return "$" + Math.round(n).toLocaleString("en-US");
+      return "$" + n.toFixed(2);
+    }
+
+    function fmtPct(ratio) {
+      return (ratio * 100).toFixed(ratio >= 0.1 ? 0 : 1) + "%";
+    }
+
+    function providerColor(key, theme) {
+      const m = PROVIDER_META[key] || { colorDark: "#a1a1aa", colorLight: "#71717a" };
+      return theme === "light" ? m.colorLight : m.colorDark;
+    }
+
+    function providerLabel(key) {
+      return (PROVIDER_META[key] && PROVIDER_META[key].label) || key;
+    }
+
+    function deriveArchetype(d) {
+      const totalIn = d.uncachedInput + d.cachedInput + d.cacheCreation;
+      const hitRate = totalIn > 0 ? d.cachedInput / totalIn : 0;
+      const majorProviders = d.providers.filter(p => p.share >= 0.15).length;
+      if (hitRate >= 0.85) return { title: "Cache Architect", note: `${(hitRate * 100).toFixed(1)}% cache hit rate` };
+      if (majorProviders >= 3) return { title: "Multi-Agent Conductor", note: `${majorProviders} core providers` };
+      if (d.longestStreak >= 21) return { title: "Relentless Shipper", note: `${d.longestStreak}-day streak` };
+      return { title: "Daily Builder", note: `${d.activeDays} active days` };
+    }
+
+    function deriveEquivalence(tokens) {
+      // Rough ~100K tokens per average 75k-word novel
+      const novels = Math.max(1, Math.round(tokens / 100_000));
+      return `≈ ${novels.toLocaleString("en-US")} novels of context processed`;
+    }
+
+    function coverageString(providers) {
+      return providers.slice(0, 4).map(p => {
+        const suffix = p.partial ? " (92d)" : "";
+        return `${providerLabel(p.key)} ${p.from}–${p.to}${suffix}`;
+      }).join(" · ");
+    }
+
+    function renderCard() {
+      const card = document.getElementById("recap-card");
+      const d = state.data;
+      const topProv = d.providers[0] || { key: "claude", share: 1 };
+      const topColor = providerColor(topProv.key, state.theme);
+      const archetype = deriveArchetype(d);
+      const totalIn = d.uncachedInput + d.cachedInput + d.cacheCreation;
+      const hitRate = totalIn > 0 ? d.cachedInput / totalIn : 0;
+      const maxMonth = Math.max(1, ...d.monthlyTokens);
+
+      card.setAttribute("data-theme", state.theme);
+      card.style.setProperty("--top-provider-color", topColor);
+
+      const costRowHtml = state.showUsd
+        ? `<div class="cost-strip">
+             <span class="cost-main">Est. API ${fmtUsd(d.costUsd)}</span>
+             ${d.cacheSavingsUsd > 0 ? `<span class="savings-badge">Saved ${fmtUsd(d.cacheSavingsUsd)} via cache</span>` : `<span class="range-label">${(hitRate * 100).toFixed(1)}% cache hit</span>`}
+           </div>`
+        : `<div class="cost-strip">
+             <span class="cost-main">${(hitRate * 100).toFixed(1)}% cache hit rate</span>
+             <span class="savings-badge">${fmtTokens(d.cachedInput)} served from cache</span>
+           </div>`;
+
+      const shareBarHtml = `<div class="share-bar">
+        ${d.providers.map(p => `<div class="share-seg" style="width:${Math.max(2, p.share * 100).toFixed(1)}%;background:${providerColor(p.key, state.theme)}"></div>`).join("")}
+      </div>`;
+
+      const provListHtml = `<div class="provider-list">
+        ${d.providers.slice(0, 4).map(p => `
+          <div class="provider-row">
+            <span class="provider-name">
+              <span class="dot" style="background:${providerColor(p.key, state.theme)}"></span>
+              <span>${providerLabel(p.key)}</span>
+            </span>
+            <span class="provider-pct">${fmtTokens(p.tokens)} · ${fmtPct(p.share)}</span>
+          </div>`).join("")}
+      </div>`;
+
+      const sparkHtml = `<div class="spark-wrap">
+        ${d.monthlyTokens.map((val, i) => {
+          const pct = Math.max(6, Math.round((val / maxMonth) * 100));
+          return `<div class="spark-col">
+            <div class="spark-bar ${i === d.peakMonthIdx ? "is-peak" : ""}" style="height:${pct}%"></div>
+            <span class="spark-lbl">${MONTHS[i][0]}</span>
+          </div>`;
+        }).join("")}
+      </div>`;
+
+      const kpiHtml = `<div class="kpi-grid">
+        <div class="kpi-cell"><div class="kpi-val">${d.activeDays}</div><div class="kpi-lbl">Active days</div></div>
+        <div class="kpi-cell"><div class="kpi-val">${d.longestStreak}d</div><div class="kpi-lbl">Best streak</div></div>
+        <div class="kpi-cell"><div class="kpi-val">${d.sessions.toLocaleString("en-US")}</div><div class="kpi-lbl">Sessions</div></div>
+      </div>`;
+
+      const bodyHtml = state.layout === "bento"
+        ? `<div class="layout-bento">
+            <div class="panel">
+              <div>
+                <div class="kicker">Total tokens processed</div>
+                <div class="hero-number">${fmtTokens(d.totalTokens)}<span class="hero-unit">tokens</span></div>
+                <div class="token-breakdown">
+                  <span>In <strong>${fmtTokens(d.uncachedInput)}</strong></span>
+                  <span>Cache <strong>${fmtTokens(d.cachedInput + d.cacheCreation)}</strong></span>
+                  <span>Out <strong>${fmtTokens(d.outputTokens)}</strong></span>
+                </div>
+                <div class="equiv-line">${deriveEquivalence(d.totalTokens)}</div>
+              </div>
+              ${costRowHtml}
+            </div>
+
+            <div class="panel">
+              <div>
+                <div class="kicker">Providers & top model</div>
+                ${shareBarHtml}
+                ${provListHtml}
+              </div>
+              <div class="top-model-line">
+                <span class="range-label">Top model</span>
+                <span class="model-id">${d.topModel.name} (${fmtPct(d.topModel.share)})</span>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+                <div class="kicker" style="margin:0;">Monthly rhythm</div>
+                <div class="peak-meta" style="margin:0;"><span>Peak</span> <strong>${MONTHS[d.peakMonthIdx]} (${fmtTokens(d.monthlyTokens[d.peakMonthIdx])})</strong></div>
+              </div>
+              ${sparkHtml}
+              <div class="peak-meta">
+                <span>Busiest day</span>
+                <strong>${d.peakDay.label} · ${fmtTokens(d.peakDay.tokens)}</strong>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="kicker" style="margin-bottom:0;">Activity & consistency</div>
+              <div style="margin:auto 0;">${kpiHtml}</div>
+            </div>
+          </div>`
+        : `<div class="layout-editorial">
+            <div class="panel">
+              <div>
+                <div class="kicker">2026 Footprint</div>
+                <div class="hero-number" style="margin-top:4px;">${fmtTokens(d.totalTokens)}</div>
+                <div style="font-size:12px;color:var(--c-muted);margin-top:2px;">tokens across ${d.providers.length} providers</div>
+                <div class="token-breakdown" style="margin-top:12px;">
+                  <span>In <strong>${fmtTokens(d.uncachedInput)}</strong></span>
+                  <span>Cache <strong>${fmtTokens(d.cachedInput + d.cacheCreation)}</strong></span>
+                  <span>Out <strong>${fmtTokens(d.outputTokens)}</strong></span>
+                </div>
+                <div class="equiv-line" style="margin-top:10px;">${deriveEquivalence(d.totalTokens)}</div>
+              </div>
+              <div>
+                ${costRowHtml}
+                <div style="margin-top:10px;">${kpiHtml}</div>
+              </div>
+            </div>
+
+            <div class="ed-stack">
+              <div class="panel" style="flex:1;">
+                <div>
+                  <div class="kicker">Agent mix · Top model: <span style="color:var(--c-fg);font-family:var(--font-mono);text-transform:none;">${d.topModel.name}</span></div>
+                  ${shareBarHtml}
+                  ${provListHtml}
+                </div>
+              </div>
+              <div class="panel">
+                <div style="display:flex;justify-content:space-between;align-items:baseline;">
+                  <div class="kicker" style="margin:0;">Monthly cadence</div>
+                  <span class="range-label">Peak ${MONTHS[d.peakMonthIdx]} · Day ${d.peakDay.label} (${fmtTokens(d.peakDay.tokens)})</span>
+                </div>
+                ${sparkHtml}
+              </div>
+            </div>
+          </div>`;
+
+      card.innerHTML = `
+        <div class="card-glow"></div>
+        <div class="card-header">
+          <div class="brand">
+            <div class="brand-mark">T3</div>
+            <div>
+              <span class="brand-title">${d.year} Year in Review</span>
+              <span class="brand-sub">T3 Code</span>
+            </div>
+          </div>
+          <div class="header-meta">
+            <span class="range-label">${d.dateSpan}</span>
+            <span class="archetype-pill">${archetype.title}</span>
+          </div>
+        </div>
+        ${bodyHtml}
+        <div class="card-footer">
+          <span class="coverage-text"><strong>Coverage:</strong> ${coverageString(d.providers)}</span>
+          <span>t3.codes</span>
+        </div>
+      `;
+    }
+
+    // Parse real ~/.t3/userdata/usage-summary-cache-v1.json OR usage-scan-cache-v*.json
+    function parseT3Cache(json, filename) {
+      let buckets = [];
+      let totalSessions = 0;
+
+      if (Array.isArray(json.entries)) {
+        // usage-summary-cache-v1.json: pick entry with widest date range / most buckets
+        let best = null;
+        for (const e of json.entries) {
+          const s = e && e.summary;
+          if (!s || !Array.isArray(s.buckets)) continue;
+          if (!best || s.buckets.length > best.buckets.length) best = s;
+        }
+        if (!best || best.buckets.length === 0) throw new Error("No usage buckets found in summary cache.");
+        buckets = best.buckets;
+        totalSessions = Array.isArray(best.sources)
+          ? best.sources.reduce((acc, s) => acc + (s.distinctSessions || 0), 0)
+          : buckets.reduce((acc, b) => acc + (b.sessions || 0), 0);
+      } else if (json.files && Array.isArray(json.models)) {
+        // usage-scan-cache-v17 / v18.json
+        const seenDedupe = new Set();
+        const distinctSessionSet = new Set();
+        const agg = new Map();
+        for (const fileEntry of Object.values(json.files)) {
+          if (!fileEntry || !Array.isArray(fileEntry.r)) continue;
+          const provider = fileEntry.p || "unknown";
+          for (const rec of fileEntry.r) {
+            const [ts, modelIdx, sessIdx, uncachedIn, cachedIn, cacheCreate, out, reasoning, dedupeKey, reportedCost] = rec;
+            if (dedupeKey) {
+              if (seenDedupe.has(dedupeKey)) continue;
+              seenDedupe.add(dedupeKey);
+            }
+            const dt = new Date(ts);
+            if (Number.isNaN(dt.getTime())) continue;
+            const day = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+            const model = json.models[modelIdx] || "unknown";
+            const sessId = (json.sessions && json.sessions[sessIdx]) || `${provider}:${sessIdx}`;
+            distinctSessionSet.add(sessId);
+            const k = `${day}|${provider}|${model}`;
+            let b = agg.get(k);
+            if (!b) {
+              b = {
+                day, provider, model,
+                totals: { uncachedInputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0, outputTokens: 0, reasoningTokens: 0 },
+                costUsd: 0, cacheSavingsUsd: 0, sessions: 1,
+              };
+              agg.set(k, b);
+            }
+            b.totals.uncachedInputTokens += uncachedIn || 0;
+            b.totals.cachedInputTokens += cachedIn || 0;
+            b.totals.cacheCreationTokens += cacheCreate || 0;
+            b.totals.outputTokens += out || 0;
+            b.totals.reasoningTokens += reasoning || 0;
+            if (typeof reportedCost === "number") b.costUsd += reportedCost;
+          }
+        }
+        buckets = [...agg.values()];
+        totalSessions = distinctSessionSet.size;
+      } else {
+        throw new Error("Unrecognized JSON format. Select usage-summary-cache-v1.json or usage-scan-cache-v*.json.");
+      }
+
+      if (buckets.length === 0) throw new Error("Cache file has zero usage records.");
+
+      // Pick the latest year present in the file
+      const years = buckets.map(b => Number(String(b.day).slice(0, 4))).filter(Boolean);
+      const targetYear = Math.max(...years);
+      const yearBuckets = buckets.filter(b => Number(String(b.day).slice(0, 4)) === targetYear);
+
+      let uncachedInput = 0, cachedInput = 0, cacheCreation = 0, outputTokens = 0, costUsd = 0, cacheSavingsUsd = 0;
+      const provMap = new Map();
+      const modelMap = new Map();
+      const dayMap = new Map();
+      const monthlyTokens = new Array(12).fill(0);
+
+      for (const b of yearBuckets) {
+        const t = b.totals || {};
+        const uIn = t.uncachedInputTokens || 0;
+        const cIn = t.cachedInputTokens || 0;
+        const cWr = t.cacheCreationTokens || 0;
+        const out = t.outputTokens || 0;
+        const tot = uIn + cIn + cWr + out;
+
+        uncachedInput += uIn;
+        cachedInput += cIn;
+        cacheCreation += cWr;
+        outputTokens += out;
+        costUsd += b.costUsd || 0;
+        cacheSavingsUsd += b.cacheSavingsUsd || 0;
+
+        const mIdx = Math.max(0, Math.min(11, Number(b.day.slice(5, 7)) - 1));
+        monthlyTokens[mIdx] += tot;
+        dayMap.set(b.day, (dayMap.get(b.day) || 0) + tot);
+
+        const p = provMap.get(b.provider) || { key: b.provider, tokens: 0, minDay: b.day, maxDay: b.day };
+        p.tokens += tot;
+        if (b.day < p.minDay) p.minDay = b.day;
+        if (b.day > p.maxDay) p.maxDay = b.day;
+        provMap.set(b.provider, p);
+
+        const mk = `${b.provider}|${b.model}`;
+        const m = modelMap.get(mk) || { name: b.model, provider: b.provider, tokens: 0 };
+        m.tokens += tot;
+        modelMap.set(mk, m);
+      }
+
+      const totalTokens = uncachedInput + cachedInput + cacheCreation + outputTokens;
+      const sortedDays = [...dayMap.keys()].sort();
+      let longestStreak = 0, cur = 0, prevMs = null;
+      for (const dayStr of sortedDays) {
+        const ms = Date.parse(dayStr + "T00:00:00Z");
+        cur = prevMs !== null && Math.round((ms - prevMs) / 86400000) === 1 ? cur + 1 : 1;
+        if (cur > longestStreak) longestStreak = cur;
+        prevMs = ms;
+      }
+
+      let peakDayStr = sortedDays[0], peakDayTokens = 0;
+      for (const [ds, tok] of dayMap.entries()) {
+        if (tok > peakDayTokens) { peakDayTokens = tok; peakDayStr = ds; }
+      }
+
+      const fmtShortDay = (ds) => {
+        const [, mm, dd] = ds.split("-");
+        return `${MONTHS[Number(mm) - 1]} ${Number(dd)}`;
+      };
+
+      let peakMonthIdx = 0;
+      for (let i = 1; i < 12; i++) if (monthlyTokens[i] > monthlyTokens[peakMonthIdx]) peakMonthIdx = i;
+
+      const providers = [...provMap.values()]
+        .sort((a, b) => b.tokens - a.tokens)
+        .map(p => ({
+          key: p.key,
+          tokens: p.tokens,
+          share: totalTokens > 0 ? p.tokens / totalTokens : 0,
+          from: fmtShortDay(p.minDay),
+          to: fmtShortDay(p.maxDay),
+          partial: p.key === "claude" || p.key === "cursor",
+        }));
+
+      const topModelObj = [...modelMap.values()].sort((a, b) => b.tokens - a.tokens)[0] || { name: "unknown", provider: "codex", tokens: 0 };
+
+      return {
+        sourceLabel: filename,
+        year: targetYear,
+        dateSpan: `${fmtShortDay(sortedDays[0])} – ${fmtShortDay(sortedDays[sortedDays.length - 1])}, ${targetYear}`,
+        totalTokens, uncachedInput, cachedInput, cacheCreation, outputTokens,
+        costUsd, cacheSavingsUsd,
+        activeDays: sortedDays.length,
+        longestStreak,
+        sessions: totalSessions || yearBuckets.reduce((a, b) => a + (b.sessions || 0), 0),
+        topModel: { ...topModelObj, share: totalTokens > 0 ? topModelObj.tokens / totalTokens : 0 },
+        providers,
+        monthlyTokens,
+        peakMonthIdx,
+        peakDay: { label: fmtShortDay(peakDayStr), tokens: peakDayTokens },
+      };
+    }
+
+    // Native 2x retina Canvas2D PNG renderer (1200x675 @ 2x = 2400x1350, zero external deps)
+    function renderCardToCanvas() {
+      const W = 1200, H = 675, DPR = 2;
+      const canvas = document.createElement("canvas");
+      canvas.width = W * DPR;
+      canvas.height = H * DPR;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(DPR, DPR);
+
+      const d = state.data;
+      const isLight = state.theme === "light";
+      const bg = isLight ? "#fcfcfc" : "#000000";
+      const surface = isLight ? "#ffffff" : "#0b0b0d";
+      const surface2 = isLight ? "#f4f4f5" : "#121215";
+      const fg = isLight ? "#18181b" : "#f1f3f7";
+      const muted = isLight ? "#63636c" : "#9a9aa2";
+      const subtle = isLight ? "#8b8b94" : "#6e6e77";
+      const border = isLight ? "#e4e4e7" : "rgba(255,255,255,0.09)";
+      const borderStrong = isLight ? "#d4d4d8" : "rgba(255,255,255,0.16)";
+      const success = isLight ? "#15803d" : "#4ade80";
+      const successBg = isLight ? "rgba(21,128,61,0.10)" : "rgba(74,222,128,0.12)";
+      const topProv = d.providers[0] || { key: "claude" };
+      const topColor = providerColor(topProv.key, state.theme);
+      const sans = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+      const mono = 'ui-monospace, "SF Mono", Consolas, monospace';
+
+      function roundRect(x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+      }
+
+      // Base background
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle glow
+      const grad = ctx.createRadialGradient(W * 0.88, H * 0.08, 10, W * 0.88, H * 0.08, 520);
+      grad.addColorStop(0, topColor);
+      grad.addColorStop(1, "transparent");
+      ctx.save();
+      ctx.globalAlpha = isLight ? 0.07 : 0.12;
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+
+      // Header
+      roundRect(44, 34, 34, 34, 9);
+      ctx.fillStyle = surface2; ctx.fill();
+      ctx.strokeStyle = borderStrong; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = fg; ctx.font = `700 15px ${mono}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("T3", 61, 51.5);
+
+      ctx.textAlign = "left";
+      ctx.font = `600 22px ${sans}`; ctx.fillStyle = fg;
+      ctx.fillText(`${d.year} Year in Review`, 92, 51);
+      ctx.font = `400 17px ${sans}`; ctx.fillStyle = muted;
+      const titleW = ctx.measureText(`${d.year} Year in Review`).width;
+      ctx.fillText("T3 Code", 104 + titleW, 51);
+
+      const arch = deriveArchetype(d);
+      ctx.font = `500 15px ${mono}`;
+      const pillW = ctx.measureText(arch.title).width + 26;
+      roundRect(W - 44 - pillW, 35, pillW, 32, 999);
+      ctx.fillStyle = surface; ctx.fill();
+      ctx.strokeStyle = borderStrong; ctx.stroke();
+      ctx.fillStyle = fg; ctx.textAlign = "center";
+      ctx.fillText(arch.title, W - 44 - pillW / 2, 51.5);
+
+      ctx.textAlign = "right"; ctx.fillStyle = muted; ctx.font = `400 15px ${mono}`;
+      ctx.fillText(d.dateSpan, W - 60 - pillW, 51.5);
+
+      function drawPanel(x, y, w, h) {
+        roundRect(x, y, w, h, 14);
+        ctx.fillStyle = surface; ctx.fill();
+        ctx.strokeStyle = border; ctx.lineWidth = 1.25; ctx.stroke();
+      }
+
+      const totalIn = d.uncachedInput + d.cachedInput + d.cacheCreation;
+      const hitRate = totalIn > 0 ? d.cachedInput / totalIn : 0;
+      const leftCost = state.showUsd ? `Est. API ${fmtUsd(d.costUsd)}` : `${(hitRate * 100).toFixed(1)}% cache hit rate`;
+      const badgeText = state.showUsd && d.cacheSavingsUsd > 0
+        ? `Saved ${fmtUsd(d.cacheSavingsUsd)} via cache`
+        : `${fmtTokens(d.cachedInput)} from cache`;
+      const kpis = [
+        [String(d.activeDays), "Active days"],
+        [`${d.longestStreak}d`, "Best streak"],
+        [d.sessions.toLocaleString("en-US"), "Sessions"],
+      ];
+
+      if (state.layout === "editorial") {
+        // Left tall hero + KPI column
+        drawPanel(44, 92, 512, 504);
+        ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+        ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+        ctx.fillText(`${d.year} FOOTPRINT`, 72, 128);
+        ctx.fillStyle = fg; ctx.font = `700 66px ${mono}`;
+        ctx.fillText(fmtTokens(d.totalTokens), 72, 204);
+        ctx.fillStyle = muted; ctx.font = `400 18px ${sans}`;
+        ctx.fillText(`tokens across ${d.providers.length} providers`, 72, 236);
+        ctx.font = `500 15px ${mono}`; ctx.fillStyle = muted;
+        ctx.fillText(`In ${fmtTokens(d.uncachedInput)}  ·  Cache ${fmtTokens(d.cachedInput + d.cacheCreation)}  ·  Out ${fmtTokens(d.outputTokens)}`, 72, 278);
+        ctx.font = `400 15px ${sans}`; ctx.fillStyle = muted;
+        ctx.fillText(deriveEquivalence(d.totalTokens), 72, 312);
+
+        ctx.strokeStyle = border; ctx.beginPath(); ctx.moveTo(72, 356); ctx.lineTo(528, 356); ctx.stroke();
+        ctx.font = `600 17px ${mono}`; ctx.fillStyle = fg;
+        ctx.fillText(leftCost, 72, 392);
+        ctx.font = `500 14px ${mono}`;
+        const bw = ctx.measureText(badgeText).width + 22;
+        roundRect(528 - bw, 370, bw, 30, 999);
+        ctx.fillStyle = successBg; ctx.fill();
+        ctx.fillStyle = success; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(badgeText, 528 - bw / 2, 385);
+
+        ctx.textBaseline = "alphabetic";
+        const kw = (456 - 20) / 3;
+        kpis.forEach(([val, lbl], idx) => {
+          const kx = 72 + idx * (kw + 10);
+          roundRect(kx, 434, kw, 134, 11);
+          ctx.fillStyle = surface2; ctx.fill();
+          ctx.strokeStyle = border; ctx.stroke();
+          ctx.fillStyle = fg; ctx.font = `700 28px ${mono}`; ctx.textAlign = "left";
+          ctx.fillText(val, kx + 14, 496);
+          ctx.fillStyle = muted; ctx.font = `400 13.5px ${sans}`;
+          ctx.fillText(lbl, kx + 14, 534);
+        });
+
+        // Right top: Agent mix
+        drawPanel(576, 92, 580, 274);
+        ctx.textAlign = "left"; ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+        ctx.fillText(`AGENT MIX · TOP MODEL: ${d.topModel.name}`, 604, 128);
+        let sx = 604; const barW = 524;
+        for (const p of d.providers) {
+          const segW = Math.max(6, p.share * barW - 3);
+          roundRect(sx, 146, segW, 12, 6);
+          ctx.fillStyle = providerColor(p.key, state.theme); ctx.fill();
+          sx += segW + 3;
+        }
+        let py = 194;
+        for (const p of d.providers.slice(0, 4)) {
+          ctx.beginPath(); ctx.arc(610, py - 5, 5, 0, Math.PI * 2);
+          ctx.fillStyle = providerColor(p.key, state.theme); ctx.fill();
+          ctx.fillStyle = fg; ctx.font = `500 17px ${sans}`; ctx.textAlign = "left";
+          ctx.fillText(providerLabel(p.key), 626, py);
+          ctx.fillStyle = muted; ctx.font = `500 16px ${mono}`; ctx.textAlign = "right";
+          ctx.fillText(`${fmtTokens(p.tokens)} · ${fmtPct(p.share)}`, 1128, py);
+          py += 36;
+        }
+
+        // Right bottom: Monthly cadence
+        drawPanel(576, 386, 580, 210);
+        ctx.textAlign = "left"; ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+        ctx.fillText("MONTHLY CADENCE", 604, 420);
+        ctx.textAlign = "right"; ctx.fillStyle = fg; ctx.font = `500 14px ${mono}`;
+        ctx.fillText(`Peak ${MONTHS[d.peakMonthIdx]} · Day ${d.peakDay.label} (${fmtTokens(d.peakDay.tokens)})`, 1128, 420);
+        const maxM = Math.max(1, ...d.monthlyTokens);
+        const colW = (1128 - 604 - 11 * 8) / 12;
+        for (let i = 0; i < 12; i++) {
+          const bh = Math.max(8, Math.round((d.monthlyTokens[i] / maxM) * 102));
+          const bx = 604 + i * (colW + 8);
+          const by = 548 - bh;
+          roundRect(bx, by, colW, bh, 4);
+          ctx.fillStyle = i === d.peakMonthIdx ? topColor : (isLight ? "rgba(24,24,27,0.18)" : "rgba(241,243,247,0.22)");
+          ctx.fill();
+          ctx.textAlign = "center"; ctx.fillStyle = subtle; ctx.font = `500 12px ${mono}`;
+          ctx.fillText(MONTHS[i][0], bx + colW / 2, 570);
+        }
+      } else {
+      // Panel 1: Hero tokens
+      drawPanel(44, 92, 620, 260);
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+      ctx.fillText("TOTAL TOKENS PROCESSED", 72, 128);
+      ctx.fillStyle = fg; ctx.font = `700 62px ${mono}`;
+      const heroTxt = fmtTokens(d.totalTokens);
+      ctx.fillText(heroTxt, 72, 198);
+      const heroW = ctx.measureText(heroTxt).width;
+      ctx.fillStyle = muted; ctx.font = `500 22px ${sans}`;
+      ctx.fillText("tokens", 84 + heroW, 196);
+
+      ctx.font = `500 15px ${mono}`; ctx.fillStyle = muted;
+      ctx.fillText(`In ${fmtTokens(d.uncachedInput)}   ·   Cache ${fmtTokens(d.cachedInput + d.cacheCreation)}   ·   Out ${fmtTokens(d.outputTokens)}`, 72, 234);
+      ctx.font = `400 15px ${sans}`; ctx.fillStyle = muted;
+      ctx.fillText(deriveEquivalence(d.totalTokens), 72, 264);
+
+      ctx.strokeStyle = border; ctx.beginPath(); ctx.moveTo(72, 290); ctx.lineTo(636, 290); ctx.stroke();
+      ctx.font = `600 17px ${mono}`; ctx.fillStyle = fg;
+      ctx.fillText(leftCost, 72, 326);
+
+      ctx.font = `500 14px ${mono}`;
+      const bw = ctx.measureText(badgeText).width + 24;
+      roundRect(636 - bw, 304, bw, 30, 999);
+      ctx.fillStyle = successBg; ctx.fill();
+      ctx.fillStyle = success; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(badgeText, 636 - bw / 2, 319);
+
+      // Panel 2: Providers & Top Model
+      drawPanel(684, 92, 472, 260);
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+      ctx.fillText("PROVIDERS & TOP MODEL", 712, 128);
+
+      let sx = 712; const barW = 416;
+      for (const p of d.providers) {
+        const segW = Math.max(6, p.share * barW - 3);
+        roundRect(sx, 144, segW, 11, 6);
+        ctx.fillStyle = providerColor(p.key, state.theme); ctx.fill();
+        sx += segW + 3;
+      }
+
+      let py = 186;
+      for (const p of d.providers.slice(0, 4)) {
+        ctx.beginPath(); ctx.arc(718, py - 5, 5, 0, Math.PI * 2);
+        ctx.fillStyle = providerColor(p.key, state.theme); ctx.fill();
+        ctx.fillStyle = fg; ctx.font = `500 16px ${sans}`; ctx.textAlign = "left";
+        ctx.fillText(providerLabel(p.key), 734, py);
+        ctx.fillStyle = muted; ctx.font = `500 15px ${mono}`; ctx.textAlign = "right";
+        ctx.fillText(`${fmtTokens(p.tokens)} · ${fmtPct(p.share)}`, 1128, py);
+        py += 29;
+      }
+
+      ctx.strokeStyle = border; ctx.beginPath(); ctx.moveTo(712, 302); ctx.lineTo(1128, 302); ctx.stroke();
+      ctx.textAlign = "left"; ctx.fillStyle = muted; ctx.font = `400 14px ${mono}`;
+      ctx.fillText("Top model", 712, 330);
+      ctx.textAlign = "right"; ctx.fillStyle = fg; ctx.font = `600 15px ${mono}`;
+      ctx.fillText(`${d.topModel.name} (${fmtPct(d.topModel.share)})`, 1128, 330);
+
+      // Panel 3: Monthly rhythm
+      drawPanel(44, 372, 620, 224);
+      ctx.textAlign = "left"; ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+      ctx.fillText("MONTHLY RHYTHM", 72, 408);
+      ctx.textAlign = "right"; ctx.fillStyle = fg; ctx.font = `600 15px ${mono}`;
+      ctx.fillText(`Peak ${MONTHS[d.peakMonthIdx]} (${fmtTokens(d.monthlyTokens[d.peakMonthIdx])})`, 636, 408);
+
+      const maxM = Math.max(1, ...d.monthlyTokens);
+      const colW = (636 - 72 - 11 * 8) / 12;
+      for (let i = 0; i < 12; i++) {
+        const bh = Math.max(8, Math.round((d.monthlyTokens[i] / maxM) * 98));
+        const bx = 72 + i * (colW + 8);
+        const by = 528 - bh;
+        roundRect(bx, by, colW, bh, 4);
+        ctx.fillStyle = i === d.peakMonthIdx ? topColor : (isLight ? "rgba(24,24,27,0.18)" : "rgba(241,243,247,0.22)");
+        ctx.fill();
+        ctx.textAlign = "center"; ctx.fillStyle = subtle; ctx.font = `500 12px ${mono}`;
+        ctx.fillText(MONTHS[i][0], bx + colW / 2, 548);
+      }
+
+      ctx.textAlign = "left"; ctx.fillStyle = muted; ctx.font = `400 14px ${sans}`;
+      ctx.fillText("Busiest day", 72, 578);
+      ctx.textAlign = "right"; ctx.fillStyle = fg; ctx.font = `600 15px ${mono}`;
+      ctx.fillText(`${d.peakDay.label} · ${fmtTokens(d.peakDay.tokens)}`, 636, 578);
+
+      // Panel 4: Activity & Consistency
+      drawPanel(684, 372, 472, 224);
+      ctx.textAlign = "left"; ctx.fillStyle = muted; ctx.font = `600 13px ${sans}`;
+      ctx.fillText("ACTIVITY & CONSISTENCY", 712, 408);
+
+      const kw = (416 - 24) / 3;
+      kpis.forEach(([val, lbl], idx) => {
+        const kx = 712 + idx * (kw + 12);
+        roundRect(kx, 434, kw, 130, 11);
+        ctx.fillStyle = surface2; ctx.fill();
+        ctx.strokeStyle = border; ctx.stroke();
+        ctx.fillStyle = fg; ctx.font = `700 30px ${mono}`; ctx.textAlign = "left";
+        ctx.fillText(val, kx + 16, 496);
+        ctx.fillStyle = muted; ctx.font = `400 14px ${sans}`;
+        ctx.fillText(lbl, kx + 16, 534);
+      });
+      }
+
+      // Coverage Footer
+      ctx.strokeStyle = border; ctx.beginPath(); ctx.moveTo(44, 616); ctx.lineTo(W - 44, 616); ctx.stroke();
+      ctx.textAlign = "left"; ctx.fillStyle = subtle; ctx.font = `400 13px ${mono}`;
+      ctx.fillText(`Coverage: ${coverageString(d.providers)}`, 44, 646);
+      ctx.textAlign = "right"; ctx.fillStyle = muted; ctx.font = `500 13px ${mono}`;
+      ctx.fillText("t3.codes", W - 44, 646);
+
+      return canvas;
+    }
+
+    function flashToast(msg) {
+      const el = document.getElementById("export-toast");
+      el.textContent = msg;
+      clearTimeout(flashToast._t);
+      flashToast._t = setTimeout(() => { el.textContent = ""; }, 3000);
+    }
+
+    // Wire interactions
+    document.getElementById("btn-bento").addEventListener("click", () => {
+      state.layout = "bento";
+      document.getElementById("btn-bento").setAttribute("aria-pressed", "true");
+      document.getElementById("btn-editorial").setAttribute("aria-pressed", "false");
+      document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+    });
+
+    document.getElementById("btn-editorial").addEventListener("click", () => {
+      state.layout = "editorial";
+      document.getElementById("btn-bento").setAttribute("aria-pressed", "false");
+      document.getElementById("btn-editorial").setAttribute("aria-pressed", "true");
+      document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+    });
+
+    document.getElementById("btn-dark").addEventListener("click", () => {
+      state.theme = "dark";
+      document.getElementById("btn-dark").setAttribute("aria-pressed", "true");
+      document.getElementById("btn-light").setAttribute("aria-pressed", "false");
+      document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+    });
+
+    document.getElementById("btn-light").addEventListener("click", () => {
+      state.theme = "light";
+      document.getElementById("btn-dark").setAttribute("aria-pressed", "false");
+      document.getElementById("btn-light").setAttribute("aria-pressed", "true");
+      document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+    });
+
+    document.getElementById("btn-usd").addEventListener("click", () => {
+      state.showUsd = !state.showUsd;
+      const btn = document.getElementById("btn-usd");
+      btn.setAttribute("aria-pressed", String(state.showUsd));
+      btn.textContent = state.showUsd ? "USD: Shown" : "USD: Hidden";
+      document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+    });
+
+    document.getElementById("btn-demo").addEventListener("click", () => {
+      state.data = DEMO_DATA;
+      document.getElementById("data-badge").textContent = "2026 Demo";
+      document.getElementById("btn-demo").style.display = "none";
+      document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+    });
+
+    document.getElementById("cache-file").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = parseT3Cache(JSON.parse(text), file.name);
+        state.data = parsed;
+        document.getElementById("data-badge").textContent = file.name;
+        document.getElementById("btn-demo").style.display = "";
+        document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+        flashToast(`Loaded ${parsed.activeDays} days from ${file.name}`);
+      } catch (err) {
+        flashToast(err && err.message ? err.message : "Could not parse cache JSON");
+      }
+      e.target.value = "";
+    });
+
+    document.getElementById("btn-download-png").addEventListener("click", () => {
+      const canvas = renderCardToCanvas();
+      const link = document.createElement("a");
+      link.download = `t3code-${state.data.year}-recap-${state.theme}.png`;
+      link.href = canvas.toDataURL("image/png");
+      link.click();
+      flashToast("Downloaded 2400×1350 PNG");
+    });
+
+    document.getElementById("btn-copy-png").addEventListener("click", async () => {
+      const canvas = renderCardToCanvas();
+      canvas.toBlob(async (blob) => {
+        if (!blob) return flashToast("Export failed");
+        try {
+          if (navigator.clipboard && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            flashToast("Copied PNG to clipboard");
+            return;
+          }
+        } catch {}
+        flashToast("Clipboard blocked here; use Download PNG");
+      }, "image/png");
+    });
+
+    document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+    document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+    renderCard();
+  </script>
+</body>
+</html>
