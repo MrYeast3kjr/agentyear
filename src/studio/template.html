@@ -1,0 +1,2768 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>agentyear · Local Recap Studio</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --ui-bg-light: #f4f4f6;
+      --ui-bg-dark: #070709;
+      --ui-surface-light: #ffffff;
+      --ui-surface-dark: #111114;
+      --ui-surface-2-light: #ececf0;
+      --ui-surface-2-dark: #18181d;
+      --ui-fg-light: #18181b;
+      --ui-fg-dark: #f4f4f6;
+      --ui-muted-light: #52525b;
+      --ui-muted-dark: #a1a1aa;
+      --ui-border-light: rgba(24, 24, 27, 0.12);
+      --ui-border-dark: rgba(255, 255, 255, 0.11);
+      --ui-border-strong-light: rgba(24, 24, 27, 0.2);
+      --ui-border-strong-dark: rgba(255, 255, 255, 0.2);
+      --ui-success-light: #15803d;
+      --ui-success-dark: #4ade80;
+      --ui-warn-light: #b45309;
+      --ui-warn-dark: #fbbf24;
+
+      --ui-bg: var(--ui-bg-light);
+      --ui-surface: var(--ui-surface-light);
+      --ui-surface-2: var(--ui-surface-2-light);
+      --ui-fg: var(--ui-fg-light);
+      --ui-muted: var(--ui-muted-light);
+      --ui-border: var(--ui-border-light);
+      --ui-border-strong: var(--ui-border-strong-light);
+      --ui-success: var(--ui-success-light);
+      --ui-warn: var(--ui-warn-light);
+
+      --ui-radius: 10px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ui-bg: var(--ui-bg-dark);
+        --ui-surface: var(--ui-surface-dark);
+        --ui-surface-2: var(--ui-surface-2-dark);
+        --ui-fg: var(--ui-fg-dark);
+        --ui-muted: var(--ui-muted-dark);
+        --ui-border: var(--ui-border-dark);
+        --ui-border-strong: var(--ui-border-strong-dark);
+        --ui-success: var(--ui-success-dark);
+        --ui-warn: var(--ui-warn-dark);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --ui-bg: light-dark(var(--ui-bg-light), var(--ui-bg-dark));
+        --ui-surface: light-dark(var(--ui-surface-light), var(--ui-surface-dark));
+        --ui-surface-2: light-dark(var(--ui-surface-2-light), var(--ui-surface-2-dark));
+        --ui-fg: light-dark(var(--ui-fg-light), var(--ui-fg-dark));
+        --ui-muted: light-dark(var(--ui-muted-light), var(--ui-muted-dark));
+        --ui-border: light-dark(var(--ui-border-light), var(--ui-border-dark));
+        --ui-border-strong: light-dark(var(--ui-border-strong-light), var(--ui-border-strong-dark));
+        --ui-success: light-dark(var(--ui-success-light), var(--ui-success-dark));
+        --ui-warn: light-dark(var(--ui-warn-light), var(--ui-warn-dark));
+      }
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    :root[data-ui-theme="dark"] {
+      color-scheme: dark;
+      --ui-bg: var(--ui-bg-dark);
+      --ui-surface: var(--ui-surface-dark);
+      --ui-surface-2: var(--ui-surface-2-dark);
+      --ui-fg: var(--ui-fg-dark);
+      --ui-muted: var(--ui-muted-dark);
+      --ui-border: var(--ui-border-dark);
+      --ui-border-strong: var(--ui-border-strong-dark);
+      --ui-success: var(--ui-success-dark);
+      --ui-warn: var(--ui-warn-dark);
+    }
+
+    :root[data-ui-theme="light"] {
+      color-scheme: light;
+      --ui-bg: var(--ui-bg-light);
+      --ui-surface: var(--ui-surface-light);
+      --ui-surface-2: var(--ui-surface-2-light);
+      --ui-fg: var(--ui-fg-light);
+      --ui-muted: var(--ui-muted-light);
+      --ui-border: var(--ui-border-light);
+      --ui-border-strong: var(--ui-border-strong-light);
+      --ui-success: var(--ui-success-light);
+      --ui-warn: var(--ui-warn-light);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--ui-bg);
+      color: var(--ui-fg);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      display: flex;
+      justify-content: center;
+      padding: 20px 20px 32px;
+    }
+
+    .studio-shell {
+      width: 100%;
+      max-width: 1200px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* Controls toolbar (outside exported PNG) */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius);
+      background: var(--ui-surface);
+      font-size: 12px;
+    }
+
+    .toolbar-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .toolbar-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-right: 4px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--ui-fg);
+    }
+
+    .toolbar-brand-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ui-success);
+      flex-shrink: 0;
+    }
+
+    .seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--ui-border);
+      background: var(--ui-surface-2);
+    }
+
+    .seg button,
+    .btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--ui-muted);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+      line-height: 1.3;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .seg button:hover,
+    .btn:hover:not(:disabled) {
+      color: var(--ui-fg);
+    }
+
+    .seg button:focus-visible,
+    .btn:focus-visible {
+      outline: 2px solid var(--ui-fg);
+      outline-offset: 2px;
+    }
+
+    .seg button[aria-pressed="true"] {
+      background: var(--ui-surface);
+      color: var(--ui-fg);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+    }
+
+    .btn {
+      border: 1px solid var(--ui-border);
+      color: var(--ui-fg);
+      background: var(--ui-surface-2);
+      border-radius: 7px;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--ui-border-strong);
+    }
+
+    .btn[aria-pressed="true"] {
+      border-color: var(--ui-fg);
+      background: color-mix(in srgb, var(--ui-fg) 12%, var(--ui-surface));
+      color: var(--ui-fg);
+    }
+
+    .btn-indicator {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ui-muted);
+      opacity: 0.45;
+      transition: background 120ms ease, opacity 120ms ease;
+    }
+
+    .btn[aria-pressed="true"] .btn-indicator {
+      background: var(--ui-success);
+      opacity: 1;
+    }
+
+    .btn-primary {
+      background: var(--ui-fg);
+      color: var(--ui-bg);
+      border-color: transparent;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      opacity: 0.9;
+      color: var(--ui-bg);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    /* Exportable 1200x675 card stage */
+    .card-stage {
+      width: 100%;
+    }
+
+    .recap-card {
+      --c-bg: #050507;
+      --c-surface: #0c0c0f;
+      --c-surface-2: #141418;
+      --c-fg: #f4f4f6;
+      --c-muted: #a1a1aa;
+      --c-subtle: #71717a;
+      --c-border: rgba(255, 255, 255, 0.085);
+      --c-border-strong: rgba(255, 255, 255, 0.16);
+      --c-success: #4ade80;
+      --c-success-bg: rgba(74, 222, 128, 0.11);
+      --c-bar-total: rgba(244, 244, 246, 0.14);
+      --c-bar-out: rgba(244, 244, 246, 0.42);
+      --top-provider-color: #d97757;
+
+      color-scheme: only dark;
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      min-height: 420px;
+      background: var(--c-bg);
+      color: var(--c-fg);
+      border: 1px solid var(--c-border-strong);
+      border-radius: 14px;
+      padding: 24px 28px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 22px 48px -28px rgba(0, 0, 0, 0.72);
+    }
+
+    .recap-card[data-theme="light"] {
+      --c-bg: #fafafa;
+      --c-surface: #ffffff;
+      --c-surface-2: #f4f4f5;
+      --c-fg: #18181b;
+      --c-muted: #52525b;
+      --c-subtle: #71717a;
+      --c-border: #e4e4e7;
+      --c-border-strong: #d4d4d8;
+      --c-success: #15803d;
+      --c-success-bg: rgba(21, 128, 61, 0.09);
+      --c-bar-total: rgba(24, 24, 27, 0.10);
+      --c-bar-out: rgba(24, 24, 27, 0.34);
+
+      color-scheme: only light;
+      background: var(--c-bg);
+      color: var(--c-fg);
+      box-shadow: 0 18px 36px -22px rgba(0, 0, 0, 0.14);
+    }
+
+    .card-glow {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.12;
+      background: radial-gradient(60% 72% at 88% 8%, var(--top-provider-color), transparent 72%);
+    }
+
+    .recap-card[data-theme="light"] .card-glow {
+      opacity: 0.07;
+    }
+
+    /* Card state placeholders (loading / error) */
+    .state-screen {
+      position: relative;
+      z-index: 1;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 10px;
+      padding: 24px;
+    }
+
+    .state-title {
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--c-fg);
+    }
+
+    .state-desc {
+      max-width: 460px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--c-muted);
+      font-family: var(--font-mono);
+    }
+
+    /* Card header */
+    .card-header {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface-2);
+      display: grid;
+      place-items: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      color: var(--c-fg);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+      color: var(--c-fg);
+    }
+
+    .brand-sub {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--c-muted);
+      margin-left: 7px;
+      font-weight: 400;
+    }
+
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .range-label {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--c-muted);
+    }
+
+    .archetype-pill {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface);
+      color: var(--c-fg);
+      white-space: nowrap;
+    }
+
+    /* Layouts */
+    .layout-bento {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 1.28fr 1fr;
+      grid-template-rows: 1.12fr 1fr;
+      gap: 14px;
+      margin: 14px 0 12px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .layout-editorial {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 0.92fr 1.08fr;
+      gap: 14px;
+      margin: 14px 0 12px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .ed-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .panel {
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-radius: 12px;
+      padding: 15px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .kicker {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.065em;
+      color: var(--c-muted);
+      white-space: nowrap;
+    }
+
+    .panel-meta {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--c-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .panel-meta strong {
+      color: var(--c-fg);
+      font-weight: 600;
+    }
+
+    /* Hero metric */
+    .hero-wrap {
+      margin-top: 6px;
+    }
+
+    .hero-number {
+      font-family: var(--font-mono);
+      font-size: clamp(32px, 4.2vw, 48px);
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 1.03;
+      color: var(--c-fg);
+    }
+
+    .hero-unit {
+      font-family: var(--font-sans);
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--c-muted);
+      margin-left: 7px;
+      letter-spacing: -0.01em;
+    }
+
+    .hero-sub {
+      font-size: 13px;
+      color: var(--c-muted);
+      margin-top: 4px;
+    }
+
+    /* 4-category normalized token breakdown */
+    .token-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 7px;
+      margin-top: 12px;
+    }
+
+    .token-grid.is-2x2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .token-cell {
+      background: var(--c-surface-2);
+      border: 1px solid var(--c-border);
+      border-radius: 8px;
+      padding: 7px 9px;
+      min-width: 0;
+    }
+
+    .token-grid.is-2x2 .token-cell {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 11px;
+    }
+
+    .token-cell-val {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--c-fg);
+      white-space: nowrap;
+    }
+
+    .token-cell-lbl {
+      font-size: 10px;
+      color: var(--c-muted);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .token-grid.is-2x2 .token-cell-lbl {
+      margin-top: 0;
+      font-size: 11px;
+    }
+
+    /* Cost / Cache strip */
+    .cost-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 10px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--c-border);
+      font-size: 12px;
+    }
+
+    .cost-main {
+      font-family: var(--font-mono);
+      color: var(--c-fg);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .cost-muted {
+      color: var(--c-muted);
+      font-weight: 400;
+    }
+
+    .savings-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--c-success);
+      background: var(--c-success-bg);
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Providers & share bar */
+    .share-bar {
+      display: flex;
+      height: 8px;
+      width: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      gap: 2px;
+      margin: 10px 0 11px;
+      background: var(--c-surface-2);
+    }
+
+    .share-seg {
+      height: 100%;
+      border-radius: 999px;
+      min-width: 4px;
+    }
+
+    .provider-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .provider-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      gap: 10px;
+    }
+
+    .provider-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--c-fg);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .provider-pct {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--c-muted);
+      flex-shrink: 0;
+    }
+
+    .top-model-line {
+      margin-top: 10px;
+      padding-top: 9px;
+      border-top: 1px solid var(--c-border);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    .model-id {
+      font-family: var(--font-mono);
+      font-weight: 650;
+      color: var(--c-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* 12-month dual-layer sparkline */
+    .spark-wrap {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      align-items: end;
+      gap: 6px;
+      height: 82px;
+      margin: 10px 0 6px;
+    }
+
+    .spark-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      height: 100%;
+      gap: 4px;
+    }
+
+    .spark-track {
+      position: relative;
+      width: 100%;
+      flex: 1;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+    }
+
+    .spark-bar-total {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      border-radius: 3px;
+      background: var(--c-bar-total);
+      min-height: 2px;
+    }
+
+    .spark-bar-out {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      border-radius: 3px;
+      background: var(--c-bar-out);
+      min-height: 2px;
+    }
+
+    .spark-bar-out.is-peak {
+      background: var(--top-provider-color);
+    }
+
+    .spark-lbl {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--c-subtle);
+      line-height: 1;
+    }
+
+    .peak-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 11.5px;
+    }
+
+    .peak-meta strong {
+      font-family: var(--font-mono);
+      color: var(--c-fg);
+      font-weight: 600;
+    }
+
+    .peak-meta span {
+      color: var(--c-muted);
+    }
+
+    /* KPI triple */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .kpi-cell {
+      background: var(--c-surface-2);
+      border: 1px solid var(--c-border);
+      border-radius: 9px;
+      padding: 10px 11px;
+      min-width: 0;
+    }
+
+    .kpi-val {
+      font-family: var(--font-mono);
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--c-fg);
+      letter-spacing: -0.03em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kpi-lbl {
+      font-size: 10.5px;
+      color: var(--c-muted);
+      margin-top: 3px;
+      white-space: nowrap;
+    }
+
+    /* Behavioral signals */
+    .behavior-box {
+      margin-top: 10px;
+      background: var(--c-surface-2);
+      border: 1px solid var(--c-border);
+      border-radius: 9px;
+      padding: 8px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 11.5px;
+    }
+
+    .behavior-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 12px;
+    }
+
+    .behavior-item {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .behavior-key {
+      color: var(--c-muted);
+      font-size: 10.5px;
+    }
+
+    .behavior-val {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      color: var(--c-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .behavior-strip-panel {
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-radius: 12px;
+      padding: 10px 16px;
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      gap: 12px;
+      align-items: center;
+    }
+
+    .behavior-slot {
+      min-width: 0;
+    }
+
+    .behavior-slot + .behavior-slot {
+      border-left: 1px solid var(--c-border);
+      padding-left: 12px;
+    }
+
+    .behavior-slot-lbl {
+      font-size: 9.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--c-muted);
+    }
+
+    .behavior-slot-val {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--c-fg);
+      margin-top: 3px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Coverage footer inside PNG */
+    .card-footer {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-top: 9px;
+      border-top: 1px solid var(--c-border);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--c-subtle);
+    }
+
+    .coverage-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .coverage-text strong {
+      color: var(--c-muted);
+      font-weight: 600;
+    }
+
+    .footer-brand {
+      color: var(--c-muted);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    /* Studio note bar (outside exported PNG) */
+    .studio-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: var(--ui-radius);
+      border: 1px solid var(--ui-border);
+      background: var(--ui-surface);
+      font-size: 12px;
+      color: var(--ui-muted);
+      line-height: 1.45;
+    }
+
+    .studio-footer code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ui-fg);
+      background: var(--ui-surface-2);
+      border: 1px solid var(--ui-border);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .toast {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ui-success);
+      min-height: 16px;
+    }
+
+    /* Native modal dialog for "What's on this card" */
+    dialog.privacy-dialog {
+      max-width: 680px;
+      width: calc(100% - 32px);
+      max-height: min(84vh, 720px);
+      margin: auto;
+      padding: 0;
+      border: 1px solid var(--ui-border-strong);
+      border-radius: 14px;
+      background: var(--ui-surface);
+      color: var(--ui-fg);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+
+    dialog.privacy-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.58);
+      backdrop-filter: blur(3px);
+    }
+
+    .dialog-shell {
+      display: flex;
+      flex-direction: column;
+      max-height: min(84vh, 720px);
+    }
+
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--ui-border);
+    }
+
+    .dialog-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+    }
+
+    .dialog-body {
+      padding: 16px 18px 18px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      font-size: 12.5px;
+    }
+
+    .privacy-banner {
+      padding: 10px 12px;
+      border-radius: 9px;
+      border: 1px solid color-mix(in srgb, var(--ui-success) 35%, var(--ui-border));
+      background: color-mix(in srgb, var(--ui-success) 10%, var(--ui-surface));
+      color: var(--ui-fg);
+      line-height: 1.5;
+    }
+
+    .privacy-banner strong {
+      color: var(--ui-success);
+    }
+
+    .audit-section-title {
+      font-size: 10.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ui-muted);
+      margin: 0 0 6px;
+    }
+
+    .audit-list {
+      margin: 0;
+      border: 1px solid var(--ui-border);
+      border-radius: 9px;
+      background: var(--ui-surface-2);
+      overflow: hidden;
+    }
+
+    .audit-row {
+      display: grid;
+      grid-template-columns: 170px minmax(0, 1fr);
+      gap: 10px;
+      padding: 7px 11px;
+      border-bottom: 1px solid var(--ui-border);
+      align-items: baseline;
+    }
+
+    .audit-row:last-child {
+      border-bottom: 0;
+    }
+
+    .audit-k {
+      color: var(--ui-muted);
+      font-size: 11.5px;
+    }
+
+    .audit-v {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ui-fg);
+      word-break: break-word;
+    }
+
+    @media (max-width: 820px) {
+      .recap-card {
+        aspect-ratio: auto;
+        padding: 18px;
+      }
+
+      .layout-bento,
+      .layout-editorial {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto;
+      }
+
+      .token-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .behavior-strip-panel {
+        grid-auto-flow: row;
+      }
+
+      .behavior-slot + .behavior-slot {
+        border-left: 0;
+        border-top: 1px solid var(--c-border);
+        padding-left: 0;
+        padding-top: 8px;
+      }
+
+      .audit-row {
+        grid-template-columns: 1fr;
+        gap: 2px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="toolbar" aria-label="Recap card studio controls">
+      <div class="toolbar-group">
+        <span class="toolbar-brand">
+          <span class="toolbar-brand-dot" aria-hidden="true"></span>
+          <span>agentyear</span>
+        </span>
+        <div class="seg" role="group" aria-label="Card layout">
+          <button id="btn-bento" type="button" aria-pressed="true">Bento</button>
+          <button id="btn-editorial" type="button" aria-pressed="false">Editorial</button>
+        </div>
+        <div class="seg" role="group" aria-label="Card theme">
+          <button id="btn-dark" type="button" aria-pressed="true">Dark</button>
+          <button id="btn-light" type="button" aria-pressed="false">Light</button>
+        </div>
+        <button id="btn-hide-usd" class="btn" type="button" aria-pressed="false">
+          <span class="btn-indicator" aria-hidden="true"></span>
+          <span>Hide USD</span>
+        </button>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="btn-whats-on-card" class="btn" type="button" disabled>What's on this card</button>
+        <button id="btn-copy-png" class="btn" type="button" disabled>Copy PNG</button>
+        <button id="btn-download-png" class="btn btn-primary" type="button" disabled>Download PNG</button>
+      </div>
+    </header>
+
+    <main class="card-stage">
+      <div id="recap-card" class="recap-card" data-theme="dark" aria-live="polite">
+        <div class="card-glow"></div>
+        <div class="state-screen">
+          <div class="state-title">Loading local recap…</div>
+          <div class="state-desc">Fetching /api/recap.json from 127.0.0.1</div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="studio-footer">
+      <div id="studio-note">
+        100% local studio · Served from <code>127.0.0.1</code> · 2x retina Canvas2D PNG export (2400×1350).
+      </div>
+      <span id="export-toast" class="toast" role="status" aria-live="polite"></span>
+    </footer>
+  </div>
+
+  <dialog id="privacy-dialog" class="privacy-dialog" closedby="any" aria-labelledby="privacy-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-header">
+        <h2 id="privacy-dialog-title" class="dialog-title">What's on this card</h2>
+        <button id="btn-close-privacy" class="btn" type="button">Close</button>
+      </div>
+      <div id="privacy-dialog-body" class="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const PROVIDER_META = {
+        claude:      { label: "Claude Code", colorDark: "#d97757", colorLight: "#c86240" },
+        codex:       { label: "Codex",       colorDark: "#e4e4e7", colorLight: "#18181b" },
+        opencode:    { label: "OpenCode",    colorDark: "#5b9bbd", colorLight: "#2e769b" },
+        antigravity: { label: "Antigravity", colorDark: "#9b87f5", colorLight: "#6d56c9" },
+      };
+
+      const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+      const initialTheme =
+        window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+          ? "light"
+          : "dark";
+
+      const state = {
+        layout: "bento",
+        theme: initialTheme,
+        hideUsd: false,
+        report: null,
+        loading: true,
+        error: null,
+      };
+
+      function escapeHtml(value) {
+        return String(value === null || value === undefined ? "" : value)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function safeNum(n) {
+        return typeof n === "number" && Number.isFinite(n) ? n : 0;
+      }
+
+      function fmtTokens(n) {
+        const val = safeNum(n);
+        if (val >= 1e9) return (val / 1e9).toFixed(2) + "B";
+        if (val >= 1e6) return (val / 1e6).toFixed(val >= 100e6 ? 0 : 1) + "M";
+        if (val >= 1e3) return (val / 1e3).toFixed(val >= 100e3 ? 0 : 1) + "K";
+        return Math.round(val).toLocaleString("en-US");
+      }
+
+      function fmtUsd(n) {
+        if (typeof n !== "number" || !Number.isFinite(n)) return null;
+        if (n <= 0) return "$0.00";
+        if (n < 0.01) return "<$0.01";
+        if (n >= 1000) return "$" + Math.round(n).toLocaleString("en-US");
+        return "$" + n.toFixed(2);
+      }
+
+      function fmtPct(ratio) {
+        const val = safeNum(ratio);
+        if (val <= 0) return "0%";
+        if (val >= 0.1) return (val * 100).toFixed(0) + "%";
+        if (val >= 0.01) return (val * 100).toFixed(1) + "%";
+        return "<1%";
+      }
+
+      function fmtShortDay(isoDay) {
+        if (typeof isoDay !== "string") return "";
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
+        if (!match) return isoDay;
+        const mIdx = Number(match[2]) - 1;
+        const day = Number(match[3]);
+        if (mIdx < 0 || mIdx > 11 || !Number.isFinite(day)) return isoDay;
+        return MONTHS[mIdx] + " " + day;
+      }
+
+      function fmtDateSpan(dateSpan, year) {
+        const start = dateSpan && dateSpan.earliestDay ? fmtShortDay(dateSpan.earliestDay) : "";
+        const end = dateSpan && dateSpan.latestDay ? fmtShortDay(dateSpan.latestDay) : "";
+        if (!start && !end) return "No sessions in " + year;
+        if (start && (!end || start === end)) return start + ", " + year;
+        return start + " – " + end + ", " + year;
+      }
+
+      function fmtLocalHour(hour) {
+        if (typeof hour !== "number" || !Number.isInteger(hour) || hour < 0 || hour > 23) {
+          return null;
+        }
+        return String(hour).padStart(2, "0") + ":00";
+      }
+
+      function fmtDuration(ms) {
+        if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return null;
+        const totalSec = Math.round(ms / 1000);
+        if (totalSec < 60) return totalSec + "s";
+        const totalMin = Math.round(ms / 60000);
+        if (totalMin < 60) return totalMin + "m";
+        const hours = Math.floor(totalMin / 60);
+        const mins = totalMin % 60;
+        return mins > 0 ? hours + "h " + mins + "m" : hours + "h";
+      }
+
+      function providerColor(providerId, theme) {
+        const meta = PROVIDER_META[providerId];
+        if (!meta) return theme === "light" ? "#71717a" : "#a1a1aa";
+        return theme === "light" ? meta.colorLight : meta.colorDark;
+      }
+
+      function providerLabel(providerId) {
+        const meta = PROVIDER_META[providerId];
+        return meta ? meta.label : String(providerId || "unknown");
+      }
+
+      function computeCacheHitRate(totals) {
+        const t = totals || {};
+        const totalInput =
+          safeNum(t.uncachedInputTokens) +
+          safeNum(t.cachedInputTokens) +
+          safeNum(t.cacheCreationTokens);
+        return totalInput > 0 ? safeNum(t.cachedInputTokens) / totalInput : 0;
+      }
+
+      function buildCoverageString(report) {
+        const entries = Array.isArray(report.coverage) ? report.coverage : [];
+        if (entries.length === 0) {
+          return "No provider history found for " + report.year;
+        }
+        return entries
+          .map(function (c) {
+            const label = providerLabel(c.provider);
+            const start = c.earliestDay ? fmtShortDay(c.earliestDay) : "";
+            const end = c.latestDay ? fmtShortDay(c.latestDay) : "";
+            let span = "no sessions";
+            if (start && end) {
+              span = start === end ? start : start + "–" + end;
+            } else if (start) {
+              span = start;
+            } else if (end) {
+              span = end;
+            }
+            const suffix = c.partial === true ? " (partial)" : "";
+            return label + " " + span + suffix;
+          })
+          .join(" · ");
+      }
+
+      function extractBehavioralSignals(report) {
+        const peakHour = fmtLocalHour(report.peakLocalHour);
+        const longestDur =
+          report.longestSession && typeof report.longestSession.durationMs === "number"
+            ? fmtDuration(report.longestSession.durationMs)
+            : null;
+        const tools = Array.isArray(report.topTools)
+          ? report.topTools
+              .filter(function (t) {
+                return t && typeof t.name === "string" && t.name.length > 0;
+              })
+              .slice(0, 3)
+          : [];
+        return {
+          peakHour: peakHour,
+          longestDur: longestDur,
+          tools: tools,
+          hasAny: Boolean(peakHour || longestDur || tools.length > 0),
+        };
+      }
+
+      function getCostDisplay(report, hideUsd) {
+        const totals = report.totals || {};
+        const hitRate = computeCacheHitRate(totals);
+        const hitPct = (hitRate * 100).toFixed(1) + "%";
+
+        if (hideUsd) {
+          return {
+            leftLabel: hitPct + " cache hit rate",
+            rightBadge: fmtTokens(totals.cachedInputTokens) + " cached reads",
+            rightIsSuccess: safeNum(totals.cachedInputTokens) > 0,
+          };
+        }
+
+        const costStr = fmtUsd(report.costUsd);
+        const savingsStr =
+          typeof report.cacheSavingsUsd === "number" && report.cacheSavingsUsd > 0
+            ? fmtUsd(report.cacheSavingsUsd)
+            : null;
+
+        if (costStr === null) {
+          return {
+            leftLabel: "Est. API value: Unpriced",
+            rightBadge: hitPct + " cache hit",
+            rightIsSuccess: false,
+          };
+        }
+
+        return {
+          leftLabel: "Est. API value " + costStr,
+          rightBadge: savingsStr ? "Cache savings " + savingsStr : hitPct + " cache hit",
+          rightIsSuccess: Boolean(savingsStr),
+        };
+      }
+
+      function getMonthlySeries(report) {
+        const rawTotal = Array.isArray(report.monthlyTokens) ? report.monthlyTokens : [];
+        const rawOut = Array.isArray(report.monthlyOutputTokens) ? report.monthlyOutputTokens : [];
+        const monthlyTotal = [];
+        const monthlyOut = [];
+        for (let i = 0; i < 12; i++) {
+          monthlyTotal.push(safeNum(rawTotal[i]));
+          monthlyOut.push(safeNum(rawOut[i]));
+        }
+        const maxTotal = Math.max(0, ...monthlyTotal);
+        const maxOut = Math.max(0, ...monthlyOut);
+
+        let peakIdx =
+          typeof report.peakMonthIndex === "number" &&
+          report.peakMonthIndex >= 0 &&
+          report.peakMonthIndex < 12
+            ? report.peakMonthIndex
+            : null;
+
+        if (peakIdx === null && maxOut > 0) {
+          let best = 0;
+          for (let i = 1; i < 12; i++) {
+            if (monthlyOut[i] > monthlyOut[best]) best = i;
+          }
+          peakIdx = best;
+        }
+
+        return {
+          monthlyTotal: monthlyTotal,
+          monthlyOut: monthlyOut,
+          maxTotal: maxTotal,
+          maxOut: maxOut,
+          peakIdx: peakIdx,
+        };
+      }
+
+      function syncThemeControls() {
+        document.getElementById("btn-dark").setAttribute("aria-pressed", String(state.theme === "dark"));
+        document.getElementById("btn-light").setAttribute("aria-pressed", String(state.theme === "light"));
+        document.getElementById("btn-bento").setAttribute("aria-pressed", String(state.layout === "bento"));
+        document.getElementById("btn-editorial").setAttribute("aria-pressed", String(state.layout === "editorial"));
+        document.getElementById("btn-hide-usd").setAttribute("aria-pressed", String(state.hideUsd));
+
+        const card = document.getElementById("recap-card");
+        card.setAttribute("data-theme", state.theme);
+      }
+
+      function applyPageThemeOverride(theme) {
+        const meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) {
+          meta.setAttribute("content", theme);
+        }
+        document.documentElement.setAttribute("data-ui-theme", theme);
+      }
+
+      function setExportButtonsEnabled(enabled) {
+        document.getElementById("btn-whats-on-card").disabled = !enabled;
+        document.getElementById("btn-copy-png").disabled = !enabled;
+        document.getElementById("btn-download-png").disabled = !enabled;
+      }
+
+      function renderStudioNote(report) {
+        const noteEl = document.getElementById("studio-note");
+        if (!report) {
+          noteEl.innerHTML =
+            '100% local studio · Served from <code>127.0.0.1</code> · 2x retina Canvas2D PNG export (2400×1350).';
+          return;
+        }
+        if (report.hasPartialCoverage) {
+          noteEl.innerHTML =
+            '<strong>Partial history detected:</strong> Some local provider logs are pruned automatically. Run <code>npx agentyear keep</code> to preserve future sessions in your local ledger.';
+        } else {
+          noteEl.innerHTML =
+            '100% local studio · Zero prompts, repo names, or paths leave disk · Exports crisp 2400×1350 PNG.';
+        }
+      }
+
+      function renderCard() {
+        syncThemeControls();
+        const card = document.getElementById("recap-card");
+
+        if (state.loading) {
+          card.innerHTML =
+            '<div class="card-glow"></div>' +
+            '<div class="state-screen">' +
+              '<div class="state-title">Loading local recap…</div>' +
+              '<div class="state-desc">Fetching /api/recap.json from 127.0.0.1</div>' +
+            '</div>';
+          return;
+        }
+
+        if (state.error || !state.report) {
+          card.innerHTML =
+            '<div class="card-glow"></div>' +
+            '<div class="state-screen">' +
+              '<div class="state-title">Could not load recap data</div>' +
+              '<div class="state-desc">' + escapeHtml(state.error || "Unknown error reading /api/recap.json") + '</div>' +
+              '<button id="btn-retry-fetch" class="btn" type="button" style="margin-top:6px;">Retry</button>' +
+            '</div>';
+          const retryBtn = document.getElementById("btn-retry-fetch");
+          if (retryBtn) {
+            retryBtn.addEventListener("click", loadRecap);
+          }
+          return;
+        }
+
+        const r = state.report;
+        const isEmpty = safeNum(r.sessionCount) === 0;
+        const totals = r.totals || {};
+        const providers = Array.isArray(r.providers) ? r.providers : [];
+        const topProvider = providers[0] || null;
+        const topColor = topProvider
+          ? providerColor(topProvider.provider, state.theme)
+          : state.theme === "light" ? "#52525b" : "#a1a1aa";
+        card.style.setProperty("--top-provider-color", topColor);
+
+        const archetypeTitle = r.archetype && r.archetype.title ? r.archetype.title : "Recap";
+        const archetypeNote = r.archetype && r.archetype.note ? r.archetype.note : "";
+        const dateSpanText = fmtDateSpan(r.dateSpan, r.year);
+        const coverageText = buildCoverageString(r);
+        const costInfo = getCostDisplay(r, state.hideUsd);
+        const behavior = extractBehavioralSignals(r);
+        const series = getMonthlySeries(r);
+
+        const costStripHtml =
+          '<div class="cost-strip">' +
+            '<span class="cost-main">' + escapeHtml(costInfo.leftLabel) + '</span>' +
+            (costInfo.rightIsSuccess
+              ? '<span class="savings-badge">' + escapeHtml(costInfo.rightBadge) + '</span>'
+              : '<span class="range-label">' + escapeHtml(costInfo.rightBadge) + '</span>') +
+          '</div>';
+
+        const tokenBreakdownCells =
+          '<div class="token-cell">' +
+            '<div class="token-cell-val">' + escapeHtml(fmtTokens(totals.uncachedInputTokens)) + '</div>' +
+            '<div class="token-cell-lbl">Input</div>' +
+          '</div>' +
+          '<div class="token-cell">' +
+            '<div class="token-cell-val">' + escapeHtml(fmtTokens(totals.cachedInputTokens)) + '</div>' +
+            '<div class="token-cell-lbl">Cache Read</div>' +
+          '</div>' +
+          '<div class="token-cell">' +
+            '<div class="token-cell-val">' + escapeHtml(fmtTokens(totals.cacheCreationTokens)) + '</div>' +
+            '<div class="token-cell-lbl">Cache Write</div>' +
+          '</div>' +
+          '<div class="token-cell">' +
+            '<div class="token-cell-val">' + escapeHtml(fmtTokens(totals.outputTokens)) + '</div>' +
+            '<div class="token-cell-lbl">Output</div>' +
+          '</div>';
+
+        const tokenBreakdownEditorialCells =
+          '<div class="token-cell">' +
+            '<span class="token-cell-lbl">Input</span>' +
+            '<span class="token-cell-val">' + escapeHtml(fmtTokens(totals.uncachedInputTokens)) + '</span>' +
+          '</div>' +
+          '<div class="token-cell">' +
+            '<span class="token-cell-lbl">Cache Read</span>' +
+            '<span class="token-cell-val">' + escapeHtml(fmtTokens(totals.cachedInputTokens)) + '</span>' +
+          '</div>' +
+          '<div class="token-cell">' +
+            '<span class="token-cell-lbl">Cache Write</span>' +
+            '<span class="token-cell-val">' + escapeHtml(fmtTokens(totals.cacheCreationTokens)) + '</span>' +
+          '</div>' +
+          '<div class="token-cell">' +
+            '<span class="token-cell-lbl">Output</span>' +
+            '<span class="token-cell-val">' + escapeHtml(fmtTokens(totals.outputTokens)) + '</span>' +
+          '</div>';
+
+        const shareBarHtml = providers.length > 0
+          ? '<div class="share-bar">' +
+              providers
+                .map(function (p) {
+                  const pct = Math.max(2, Math.min(100, safeNum(p.share) * 100)).toFixed(1);
+                  return (
+                    '<div class="share-seg" style="width:' + pct + '%;background:' +
+                    providerColor(p.provider, state.theme) + '"></div>'
+                  );
+                })
+                .join("") +
+            '</div>'
+          : '<div class="share-bar"></div>';
+
+        const providerListHtml = providers.length > 0
+          ? '<div class="provider-list">' +
+              providers
+                .slice(0, 4)
+                .map(function (p) {
+                  const outStr = fmtTokens(p.tokens && p.tokens.outputTokens);
+                  return (
+                    '<div class="provider-row">' +
+                      '<span class="provider-name">' +
+                        '<span class="dot" style="background:' + providerColor(p.provider, state.theme) + '"></span>' +
+                        '<span>' + escapeHtml(providerLabel(p.provider)) + '</span>' +
+                      '</span>' +
+                      '<span class="provider-pct">' + escapeHtml(outStr + " out · " + fmtPct(p.share)) + '</span>' +
+                    '</div>'
+                  );
+                })
+                .join("") +
+            '</div>'
+          : '<div class="hero-sub" style="margin-top:8px;">No provider sessions recorded in ' + escapeHtml(r.year) + '.</div>';
+
+        const topModelText = r.topModel
+          ? r.topModel.model + " (" + fmtPct(r.topModel.share) + ")"
+          : "None recorded";
+
+        const peakMonthLabel =
+          series.peakIdx !== null
+            ? "Peak " + MONTHS[series.peakIdx] + " · " +
+              (series.maxOut > 0
+                ? fmtTokens(series.monthlyOut[series.peakIdx]) + " out"
+                : fmtTokens(series.monthlyTotal[series.peakIdx]) + " tot")
+            : "No monthly activity";
+
+        const sparkHtml =
+          '<div class="spark-wrap">' +
+            MONTHS.map(function (monthName, i) {
+              const totalPct =
+                series.maxTotal > 0
+                  ? Math.max(4, Math.round((series.monthlyTotal[i] / series.maxTotal) * 100))
+                  : 0;
+              const outPct =
+                series.maxOut > 0
+                  ? Math.max(4, Math.round((series.monthlyOut[i] / series.maxOut) * 100))
+                  : totalPct;
+              const isPeak = series.peakIdx === i && (series.maxOut > 0 || series.maxTotal > 0);
+              return (
+                '<div class="spark-col">' +
+                  '<div class="spark-track">' +
+                    (series.maxTotal > 0
+                      ? '<div class="spark-bar-total" style="height:' + totalPct + '%"></div>'
+                      : "") +
+                    '<div class="spark-bar-out' + (isPeak ? " is-peak" : "") + '" style="height:' +
+                      (outPct > 0 ? outPct : 3) + '%"></div>' +
+                  '</div>' +
+                  '<span class="spark-lbl">' + escapeHtml(monthName[0]) + '</span>' +
+                '</div>'
+              );
+            }).join("") +
+          '</div>';
+
+        const peakDayText = r.peakDay
+          ? fmtShortDay(r.peakDay.localDay) + " · " + fmtTokens(r.peakDay.outputTokens) + " out (" + fmtTokens(r.peakDay.totalTokens) + " tot)"
+          : "No active days";
+
+        const kpiHtml =
+          '<div class="kpi-grid">' +
+            '<div class="kpi-cell"><div class="kpi-val">' + escapeHtml(safeNum(r.activeDays).toLocaleString("en-US")) + '</div><div class="kpi-lbl">Active days</div></div>' +
+            '<div class="kpi-cell"><div class="kpi-val">' + escapeHtml(safeNum(r.sessionCount).toLocaleString("en-US")) + '</div><div class="kpi-lbl">Sessions</div></div>' +
+            '<div class="kpi-cell"><div class="kpi-val">' + escapeHtml(safeNum(r.longestStreakDays) + "d") + '</div><div class="kpi-lbl">Best streak</div></div>' +
+          '</div>';
+
+        let bentoBehaviorHtml = "";
+        if (behavior.hasAny) {
+          const topRowItems = [];
+          if (behavior.peakHour) {
+            topRowItems.push(
+              '<span class="behavior-item"><span class="behavior-key">Peak hour</span><span class="behavior-val">' +
+              escapeHtml(behavior.peakHour) + '</span></span>'
+            );
+          }
+          if (behavior.longestDur) {
+            topRowItems.push(
+              '<span class="behavior-item"><span class="behavior-key">Longest session</span><span class="behavior-val">' +
+              escapeHtml(behavior.longestDur) + '</span></span>'
+            );
+          }
+          const toolsRowHtml = behavior.tools.length > 0
+            ? '<div class="behavior-row"><span class="behavior-item" style="width:100%;"><span class="behavior-key">Top tools</span><span class="behavior-val">' +
+              escapeHtml(behavior.tools.map(function (t) { return t.name; }).join(" · ")) +
+              '</span></span></div>'
+            : "";
+          bentoBehaviorHtml =
+            '<div class="behavior-box">' +
+              (topRowItems.length > 0 ? '<div class="behavior-row">' + topRowItems.join("") + '</div>' : "") +
+              toolsRowHtml +
+            '</div>';
+        }
+
+        let editorialBehaviorHtml = "";
+        if (behavior.hasAny) {
+          const slots = [];
+          if (behavior.peakHour) {
+            slots.push(
+              '<div class="behavior-slot"><div class="behavior-slot-lbl">Peak local hour</div><div class="behavior-slot-val">' +
+              escapeHtml(behavior.peakHour) + '</div></div>'
+            );
+          }
+          if (behavior.longestDur) {
+            slots.push(
+              '<div class="behavior-slot"><div class="behavior-slot-lbl">Longest session</div><div class="behavior-slot-val">' +
+              escapeHtml(behavior.longestDur) + '</div></div>'
+            );
+          }
+          if (behavior.tools.length > 0) {
+            slots.push(
+              '<div class="behavior-slot"><div class="behavior-slot-lbl">Top tools</div><div class="behavior-slot-val">' +
+              escapeHtml(behavior.tools.map(function (t) { return t.name; }).join(" · ")) + '</div></div>'
+            );
+          }
+          editorialBehaviorHtml = '<div class="behavior-strip-panel">' + slots.join("") + '</div>';
+        }
+
+        const providerCountPhrase = isEmpty
+          ? "No sessions recorded in " + r.year
+          : "output tokens across " + providers.length + " " + (providers.length === 1 ? "provider" : "providers");
+
+        const bodyHtml = state.layout === "bento"
+          ? '<div class="layout-bento">' +
+              '<section class="panel">' +
+                '<div>' +
+                  '<div class="panel-head">' +
+                    '<div class="kicker">Output tokens generated</div>' +
+                    '<div class="panel-meta">' + escapeHtml(fmtTokens(r.totalTokens)) + ' total</div>' +
+                  '</div>' +
+                  '<div class="hero-wrap">' +
+                    '<div class="hero-number">' + escapeHtml(fmtTokens(totals.outputTokens)) + '<span class="hero-unit">output tokens</span></div>' +
+                  '</div>' +
+                  '<div class="token-grid">' + tokenBreakdownCells + '</div>' +
+                '</div>' +
+                costStripHtml +
+              '</section>' +
+
+              '<section class="panel">' +
+                '<div>' +
+                  '<div class="panel-head">' +
+                    '<div class="kicker">Providers &amp; top model</div>' +
+                    '<div class="panel-meta">' + escapeHtml(providers.length + " active") + '</div>' +
+                  '</div>' +
+                  shareBarHtml +
+                  providerListHtml +
+                '</div>' +
+                '<div class="top-model-line">' +
+                  '<span class="range-label">Top model</span>' +
+                  '<span class="model-id">' + escapeHtml(topModelText) + '</span>' +
+                '</div>' +
+              '</section>' +
+
+              '<section class="panel">' +
+                '<div class="panel-head">' +
+                  '<div class="kicker">Monthly rhythm</div>' +
+                  '<div class="panel-meta"><strong>' + escapeHtml(peakMonthLabel) + '</strong></div>' +
+                '</div>' +
+                sparkHtml +
+                '<div class="peak-meta">' +
+                  '<span>Busiest day</span>' +
+                  '<strong>' + escapeHtml(peakDayText) + '</strong>' +
+                '</div>' +
+              '</section>' +
+
+              '<section class="panel">' +
+                '<div class="panel-head">' +
+                  '<div class="kicker">Activity &amp; signals</div>' +
+                  '<div class="panel-meta">' + escapeHtml(archetypeNote) + '</div>' +
+                '</div>' +
+                '<div style="' + (behavior.hasAny ? "margin-top:8px;" : "margin:auto 0;") + '">' +
+                  kpiHtml +
+                  bentoBehaviorHtml +
+                '</div>' +
+              '</section>' +
+            '</div>'
+          : '<div class="layout-editorial">' +
+              '<section class="panel">' +
+                '<div>' +
+                  '<div class="panel-head">' +
+                    '<div class="kicker">' + escapeHtml(r.year) + ' output footprint</div>' +
+                    '<div class="panel-meta">' + escapeHtml(fmtTokens(r.totalTokens)) + ' total</div>' +
+                  '</div>' +
+                  '<div class="hero-wrap">' +
+                    '<div class="hero-number">' + escapeHtml(fmtTokens(totals.outputTokens)) + '</div>' +
+                    '<div class="hero-sub">' + escapeHtml(providerCountPhrase) + '</div>' +
+                  '</div>' +
+                  '<div class="token-grid is-2x2">' + tokenBreakdownEditorialCells + '</div>' +
+                '</div>' +
+                '<div>' +
+                  costStripHtml +
+                  '<div style="margin-top:12px;">' + kpiHtml + '</div>' +
+                '</div>' +
+              '</section>' +
+
+              '<div class="ed-stack">' +
+                '<section class="panel" style="flex:1;">' +
+                  '<div>' +
+                    '<div class="panel-head">' +
+                      '<div class="kicker">Agent mix</div>' +
+                      '<div class="panel-meta">Top model: <strong>' + escapeHtml(topModelText) + '</strong></div>' +
+                    '</div>' +
+                    shareBarHtml +
+                    providerListHtml +
+                  '</div>' +
+                '</section>' +
+                editorialBehaviorHtml +
+                '<section class="panel">' +
+                  '<div class="panel-head">' +
+                    '<div class="kicker">Monthly cadence</div>' +
+                    '<div class="panel-meta"><strong>' + escapeHtml(peakMonthLabel) + '</strong></div>' +
+                  '</div>' +
+                  sparkHtml +
+                  '<div class="peak-meta">' +
+                    '<span>Busiest day</span>' +
+                    '<strong>' + escapeHtml(peakDayText) + '</strong>' +
+                  '</div>' +
+                '</section>' +
+              '</div>' +
+            '</div>';
+
+        card.innerHTML =
+          '<div class="card-glow"></div>' +
+          '<div class="card-header">' +
+            '<div class="brand">' +
+              '<div class="brand-mark">ay</div>' +
+              '<div>' +
+                '<span class="brand-title">' + escapeHtml(r.year) + ' Agent Year</span>' +
+                '<span class="brand-sub">agentyear</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="header-meta">' +
+              '<span class="range-label">' + escapeHtml(dateSpanText) + '</span>' +
+              '<span class="archetype-pill">' + escapeHtml(archetypeTitle) + '</span>' +
+            '</div>' +
+          '</div>' +
+          bodyHtml +
+          '<div class="card-footer">' +
+            '<span class="coverage-text"><strong>Coverage:</strong> ' + escapeHtml(coverageText) + '</span>' +
+            '<span class="footer-brand">agentyear</span>' +
+          '</div>';
+      }
+
+      // Native 2x retina Canvas2D PNG renderer (1200x675 @ 2x = 2400x1350)
+      function renderCardToCanvas() {
+        const W = 1200;
+        const H = 675;
+        const DPR = 2;
+        const canvas = document.createElement("canvas");
+        canvas.width = W * DPR;
+        canvas.height = H * DPR;
+        const ctx = canvas.getContext("2d");
+        ctx.scale(DPR, DPR);
+
+        const r = state.report;
+        const isEmpty = safeNum(r.sessionCount) === 0;
+        const isLight = state.theme === "light";
+        const totals = r.totals || {};
+        const providers = Array.isArray(r.providers) ? r.providers : [];
+        const topProvider = providers[0] || null;
+
+        const palette = isLight
+          ? {
+              bg: "#fafafa",
+              surface: "#ffffff",
+              surface2: "#f4f4f5",
+              fg: "#18181b",
+              muted: "#52525b",
+              subtle: "#71717a",
+              border: "#e4e4e7",
+              borderStrong: "#d4d4d8",
+              success: "#15803d",
+              successBg: "rgba(21, 128, 61, 0.10)",
+              barTotal: "rgba(24, 24, 27, 0.10)",
+              barOut: "rgba(24, 24, 27, 0.34)",
+            }
+          : {
+              bg: "#050507",
+              surface: "#0c0c0f",
+              surface2: "#141418",
+              fg: "#f4f4f6",
+              muted: "#a1a1aa",
+              subtle: "#71717a",
+              border: "rgba(255, 255, 255, 0.085)",
+              borderStrong: "rgba(255, 255, 255, 0.16)",
+              success: "#4ade80",
+              successBg: "rgba(74, 222, 128, 0.12)",
+              barTotal: "rgba(244, 244, 246, 0.14)",
+              barOut: "rgba(244, 244, 246, 0.42)",
+            };
+
+        const topColor = topProvider
+          ? providerColor(topProvider.provider, state.theme)
+          : isLight ? "#52525b" : "#a1a1aa";
+        const sans = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+        const mono = 'ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace';
+
+        function roundRectPath(x, y, w, h, rad) {
+          const radius = Math.min(rad, w / 2, h / 2);
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(x, y, w, h, radius);
+          } else {
+            ctx.moveTo(x + radius, y);
+            ctx.arcTo(x + w, y, x + w, y + h, radius);
+            ctx.arcTo(x + w, y + h, x, y + h, radius);
+            ctx.arcTo(x, y + h, x, y, radius);
+            ctx.arcTo(x, y, x + w, y, radius);
+            ctx.closePath();
+          }
+        }
+
+        function fitText(text, maxWidth) {
+          const str = String(text || "");
+          if (ctx.measureText(str).width <= maxWidth) return str;
+          let lo = 0;
+          let hi = str.length;
+          while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (ctx.measureText(str.slice(0, mid) + "…").width <= maxWidth) {
+              lo = mid;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          return lo > 0 ? str.slice(0, lo) + "…" : "…";
+        }
+
+        function drawPanel(x, y, w, h) {
+          roundRectPath(x, y, w, h, 14);
+          ctx.fillStyle = palette.surface;
+          ctx.fill();
+          ctx.strokeStyle = palette.border;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+
+        function drawShareBar(x, y, w, h) {
+          roundRectPath(x, y, w, h, h / 2);
+          ctx.fillStyle = palette.surface2;
+          ctx.fill();
+          if (providers.length === 0) return;
+          const gap = 3;
+          const usableW = Math.max(0, w - gap * Math.max(0, providers.length - 1));
+          let sx = x;
+          for (let i = 0; i < providers.length; i++) {
+            const p = providers[i];
+            const remaining = x + w - sx;
+            if (remaining <= 0) break;
+            const rawW = Math.max(6, safeNum(p.share) * usableW);
+            const segW = i === providers.length - 1 ? Math.min(remaining, Math.max(6, rawW)) : Math.min(remaining, rawW);
+            roundRectPath(sx, y, segW, h, h / 2);
+            ctx.fillStyle = providerColor(p.provider, state.theme);
+            ctx.fill();
+            sx += segW + gap;
+          }
+        }
+
+        function drawCostRow(xLeft, xRight, yLine, yText, costInfo) {
+          ctx.strokeStyle = palette.border;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(xLeft, yLine);
+          ctx.lineTo(xRight, yLine);
+          ctx.stroke();
+
+          ctx.font = "500 13.5px " + mono;
+          const badgeTxt = costInfo.rightBadge;
+          const bw = ctx.measureText(badgeTxt).width + 22;
+
+          if (costInfo.rightIsSuccess) {
+            roundRectPath(xRight - bw, yText - 20, bw, 28, 999);
+            ctx.fillStyle = palette.successBg;
+            ctx.fill();
+            ctx.fillStyle = palette.success;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(badgeTxt, xRight - bw / 2, yText - 6);
+          } else {
+            ctx.fillStyle = palette.muted;
+            ctx.textAlign = "right";
+            ctx.textBaseline = "alphabetic";
+            ctx.fillText(badgeTxt, xRight, yText);
+          }
+
+          ctx.textAlign = "left";
+          ctx.textBaseline = "alphabetic";
+          ctx.font = "600 16px " + mono;
+          ctx.fillStyle = palette.fg;
+          const maxLeftW = Math.max(120, xRight - xLeft - bw - 14);
+          ctx.fillText(fitText(costInfo.leftLabel, maxLeftW), xLeft, yText);
+        }
+
+        function drawSparkline(x, yTop, w, maxBarH, labelY, series) {
+          const gap = 8;
+          const colW = (w - 11 * gap) / 12;
+          const baseLine = yTop + maxBarH;
+          for (let i = 0; i < 12; i++) {
+            const bx = x + i * (colW + gap);
+            if (series.maxTotal > 0) {
+              const totalH = Math.max(4, Math.round((series.monthlyTotal[i] / series.maxTotal) * maxBarH));
+              roundRectPath(bx, baseLine - totalH, colW, totalH, 4);
+              ctx.fillStyle = palette.barTotal;
+              ctx.fill();
+            }
+            const outH =
+              series.maxOut > 0
+                ? Math.max(4, Math.round((series.monthlyOut[i] / series.maxOut) * maxBarH))
+                : series.maxTotal > 0
+                  ? Math.max(4, Math.round((series.monthlyTotal[i] / series.maxTotal) * maxBarH))
+                  : 3;
+            const isPeak = series.peakIdx === i && (series.maxOut > 0 || series.maxTotal > 0);
+            roundRectPath(bx, baseLine - outH, colW, outH, 4);
+            ctx.fillStyle = isPeak ? topColor : palette.barOut;
+            ctx.fill();
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "alphabetic";
+            ctx.fillStyle = palette.subtle;
+            ctx.font = "500 11.5px " + mono;
+            ctx.fillText(MONTHS[i][0], bx + colW / 2, labelY);
+          }
+        }
+
+        // Base background & glow
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, W, H);
+
+        const grad = ctx.createRadialGradient(W * 0.88, H * 0.08, 12, W * 0.88, H * 0.08, 540);
+        grad.addColorStop(0, topColor);
+        grad.addColorStop(1, "transparent");
+        ctx.save();
+        ctx.globalAlpha = isLight ? 0.07 : 0.12;
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+
+        // Header
+        roundRectPath(44, 32, 34, 34, 9);
+        ctx.fillStyle = palette.surface2;
+        ctx.fill();
+        ctx.strokeStyle = palette.borderStrong;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.fillStyle = palette.fg;
+        ctx.font = "700 15px " + mono;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("ay", 61, 49.5);
+
+        ctx.textAlign = "left";
+        ctx.font = "650 22px " + sans;
+        ctx.fillStyle = palette.fg;
+        const headerTitle = r.year + " Agent Year";
+        ctx.fillText(headerTitle, 90, 49.5);
+        const titleW = ctx.measureText(headerTitle).width;
+        ctx.font = "400 15px " + mono;
+        ctx.fillStyle = palette.muted;
+        ctx.fillText("agentyear", 102 + titleW, 50);
+
+        const archTitle = r.archetype && r.archetype.title ? r.archetype.title : "Recap";
+        const archNote = r.archetype && r.archetype.note ? r.archetype.note : "";
+        ctx.font = "500 14px " + mono;
+        const pillW = ctx.measureText(archTitle).width + 26;
+        roundRectPath(W - 44 - pillW, 34, pillW, 30, 999);
+        ctx.fillStyle = palette.surface;
+        ctx.fill();
+        ctx.strokeStyle = palette.borderStrong;
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.fillStyle = palette.fg;
+        ctx.textAlign = "center";
+        ctx.fillText(archTitle, W - 44 - pillW / 2, 49.5);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = palette.muted;
+        ctx.font = "400 14.5px " + mono;
+        ctx.fillText(fmtDateSpan(r.dateSpan, r.year), W - 60 - pillW, 49.5);
+
+        const costInfo = getCostDisplay(r, state.hideUsd);
+        const behavior = extractBehavioralSignals(r);
+        const series = getMonthlySeries(r);
+        const topModelText = r.topModel
+          ? r.topModel.model + " (" + fmtPct(r.topModel.share) + ")"
+          : "None recorded";
+        const peakMonthLabel =
+          series.peakIdx !== null
+            ? "Peak " + MONTHS[series.peakIdx] + " · " +
+              (series.maxOut > 0
+                ? fmtTokens(series.monthlyOut[series.peakIdx]) + " out"
+                : fmtTokens(series.monthlyTotal[series.peakIdx]) + " tot")
+            : "No monthly activity";
+        const peakDayText = r.peakDay
+          ? fmtShortDay(r.peakDay.localDay) + " · " + fmtTokens(r.peakDay.outputTokens) + " out (" + fmtTokens(r.peakDay.totalTokens) + " tot)"
+          : "No active days";
+
+        const kpis = [
+          [safeNum(r.activeDays).toLocaleString("en-US"), "Active days"],
+          [safeNum(r.sessionCount).toLocaleString("en-US"), "Sessions"],
+          [safeNum(r.longestStreakDays) + "d", "Best streak"],
+        ];
+
+        const breakdownItems = [
+          ["Input", fmtTokens(totals.uncachedInputTokens)],
+          ["Cache Read", fmtTokens(totals.cachedInputTokens)],
+          ["Cache Write", fmtTokens(totals.cacheCreationTokens)],
+          ["Output", fmtTokens(totals.outputTokens)],
+        ];
+
+        if (state.layout === "editorial") {
+          // Left tall column: Output footprint + breakdown + cost + KPIs
+          drawPanel(44, 86, 512, 518);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText(r.year + " OUTPUT FOOTPRINT", 70, 120);
+          ctx.textAlign = "right";
+          ctx.font = "500 13.5px " + mono;
+          ctx.fillText(fmtTokens(r.totalTokens) + " total", 530, 120);
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "700 62px " + mono;
+          ctx.fillText(fmtTokens(totals.outputTokens), 70, 190);
+          ctx.fillStyle = palette.muted;
+          ctx.font = "400 16px " + sans;
+          const edSub = isEmpty
+            ? "No sessions recorded in " + r.year
+            : "output tokens across " + providers.length + " " + (providers.length === 1 ? "provider" : "providers");
+          ctx.fillText(edSub, 70, 222);
+
+          // 2x2 token breakdown grid
+          const cellW = 224;
+          const cellH = 48;
+          breakdownItems.forEach(function (pair, idx) {
+            const col = idx % 2;
+            const row = Math.floor(idx / 2);
+            const cx = 70 + col * (cellW + 12);
+            const cy = 244 + row * (cellH + 10);
+            roundRectPath(cx, cy, cellW, cellH, 9);
+            ctx.fillStyle = palette.surface2;
+            ctx.fill();
+            ctx.strokeStyle = palette.border;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.textBaseline = "middle";
+            ctx.textAlign = "left";
+            ctx.fillStyle = palette.muted;
+            ctx.font = "400 13px " + sans;
+            ctx.fillText(pair[0], cx + 13, cy + cellH / 2);
+
+            ctx.textAlign = "right";
+            ctx.fillStyle = palette.fg;
+            ctx.font = "650 15px " + mono;
+            ctx.fillText(pair[1], cx + cellW - 13, cy + cellH / 2);
+          });
+
+          drawCostRow(70, 530, 374, 412, costInfo);
+
+          // 3 KPI cells
+          const kw = (460 - 20) / 3;
+          kpis.forEach(function (pair, idx) {
+            const kx = 70 + idx * (kw + 10);
+            roundRectPath(kx, 444, kw, 134, 11);
+            ctx.fillStyle = palette.surface2;
+            ctx.fill();
+            ctx.strokeStyle = palette.border;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.textBaseline = "alphabetic";
+            ctx.textAlign = "left";
+            ctx.fillStyle = palette.fg;
+            ctx.font = "700 28px " + mono;
+            ctx.fillText(fitText(pair[0], kw - 26), kx + 14, 506);
+            ctx.fillStyle = palette.muted;
+            ctx.font = "400 13.5px " + sans;
+            ctx.fillText(pair[1], kx + 14, 542);
+          });
+
+          // Right stack
+          const topH = behavior.hasAny ? 232 : 276;
+          drawPanel(576, 86, 580, topH);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText("AGENT MIX", 602, 118);
+
+          ctx.textAlign = "right";
+          ctx.font = "500 13.5px " + mono;
+          ctx.fillStyle = palette.fg;
+          ctx.fillText(fitText("Top model: " + topModelText, 400), 1130, 118);
+
+          drawShareBar(602, 136, 528, 11);
+
+          if (providers.length > 0) {
+            let py = behavior.hasAny ? 180 : 192;
+            const step = behavior.hasAny ? 32 : 36;
+            providers.slice(0, 4).forEach(function (p) {
+              ctx.beginPath();
+              ctx.arc(608, py - 5, 4.5, 0, Math.PI * 2);
+              ctx.fillStyle = providerColor(p.provider, state.theme);
+              ctx.fill();
+              ctx.fillStyle = palette.fg;
+              ctx.font = "500 16px " + sans;
+              ctx.textAlign = "left";
+              ctx.fillText(providerLabel(p.provider), 624, py);
+              ctx.fillStyle = palette.muted;
+              ctx.font = "500 15px " + mono;
+              ctx.textAlign = "right";
+              ctx.fillText(fmtTokens(p.tokens && p.tokens.outputTokens) + " out · " + fmtPct(p.share), 1130, py);
+              py += step;
+            });
+          } else {
+            ctx.textAlign = "left";
+            ctx.fillStyle = palette.muted;
+            ctx.font = "400 15px " + sans;
+            ctx.fillText("No provider sessions recorded in " + r.year + ".", 602, 188);
+          }
+
+          if (behavior.hasAny) {
+            drawPanel(576, 332, 580, 70);
+            const slots = [];
+            if (behavior.peakHour) slots.push(["PEAK LOCAL HOUR", behavior.peakHour]);
+            if (behavior.longestDur) slots.push(["LONGEST SESSION", behavior.longestDur]);
+            if (behavior.tools.length > 0) {
+              slots.push([
+                "TOP TOOLS",
+                behavior.tools.map(function (t) { return t.name; }).join(" · "),
+              ]);
+            }
+            const slotW = 528 / slots.length;
+            slots.forEach(function (slot, idx) {
+              const sx = 602 + idx * slotW;
+              if (idx > 0) {
+                ctx.strokeStyle = palette.border;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(sx - 10, 346);
+                ctx.lineTo(sx - 10, 388);
+                ctx.stroke();
+              }
+              ctx.textAlign = "left";
+              ctx.textBaseline = "alphabetic";
+              ctx.fillStyle = palette.muted;
+              ctx.font = "600 10.5px " + sans;
+              ctx.fillText(slot[0], sx, 358);
+              ctx.fillStyle = palette.fg;
+              ctx.font = "650 15px " + mono;
+              ctx.fillText(fitText(slot[1], slotW - 18), sx, 384);
+            });
+          }
+
+          const bottomY = behavior.hasAny ? 416 : 380;
+          const bottomH = behavior.hasAny ? 188 : 224;
+          drawPanel(576, bottomY, 580, bottomH);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText("MONTHLY CADENCE", 602, bottomY + 30);
+          ctx.textAlign = "right";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "600 13.5px " + mono;
+          ctx.fillText(fitText(peakMonthLabel, 340), 1130, bottomY + 30);
+
+          const sparkTop = bottomY + 46;
+          const sparkH = behavior.hasAny ? 82 : 108;
+          drawSparkline(602, sparkTop, 528, sparkH, sparkTop + sparkH + 17, series);
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "400 13.5px " + sans;
+          ctx.fillText("Busiest day", 602, bottomY + bottomH - 16);
+          ctx.textAlign = "right";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "600 13.5px " + mono;
+          ctx.fillText(fitText(peakDayText, 410), 1130, bottomY + bottomH - 16);
+        } else {
+          // Bento Layout
+          // Panel 1: Output tokens + 4-part breakdown + Cost/Privacy strip
+          drawPanel(44, 86, 620, 266);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText("OUTPUT TOKENS GENERATED", 70, 118);
+          ctx.textAlign = "right";
+          ctx.font = "500 13.5px " + mono;
+          ctx.fillText(fmtTokens(r.totalTokens) + " total", 638, 118);
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "700 56px " + mono;
+          const heroStr = fmtTokens(totals.outputTokens);
+          ctx.fillText(heroStr, 70, 182);
+          const heroW = ctx.measureText(heroStr).width;
+          ctx.fillStyle = palette.muted;
+          ctx.font = "500 19px " + sans;
+          ctx.fillText("output tokens", 82 + heroW, 180);
+
+          const bCellW = (568 - 24) / 4;
+          breakdownItems.forEach(function (pair, idx) {
+            const cx = 70 + idx * (bCellW + 8);
+            roundRectPath(cx, 204, bCellW, 56, 9);
+            ctx.fillStyle = palette.surface2;
+            ctx.fill();
+            ctx.strokeStyle = palette.border;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.textAlign = "left";
+            ctx.fillStyle = palette.fg;
+            ctx.font = "650 16px " + mono;
+            ctx.fillText(pair[1], cx + 11, 229);
+            ctx.fillStyle = palette.muted;
+            ctx.font = "400 11.5px " + sans;
+            ctx.fillText(pair[0], cx + 11, 248);
+          });
+
+          drawCostRow(70, 638, 282, 320, costInfo);
+
+          // Panel 2: Providers & Top Model
+          drawPanel(684, 86, 472, 266);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText("PROVIDERS & TOP MODEL", 710, 118);
+          ctx.textAlign = "right";
+          ctx.font = "500 13px " + mono;
+          ctx.fillText(providers.length + " active", 1130, 118);
+
+          drawShareBar(710, 136, 420, 10);
+
+          if (providers.length > 0) {
+            let py = 176;
+            providers.slice(0, 4).forEach(function (p) {
+              ctx.beginPath();
+              ctx.arc(716, py - 5, 4.5, 0, Math.PI * 2);
+              ctx.fillStyle = providerColor(p.provider, state.theme);
+              ctx.fill();
+              ctx.fillStyle = palette.fg;
+              ctx.font = "500 15.5px " + sans;
+              ctx.textAlign = "left";
+              ctx.fillText(providerLabel(p.provider), 730, py);
+              ctx.fillStyle = palette.muted;
+              ctx.font = "500 14.5px " + mono;
+              ctx.textAlign = "right";
+              ctx.fillText(fmtTokens(p.tokens && p.tokens.outputTokens) + " out · " + fmtPct(p.share), 1130, py);
+              py += 30;
+            });
+          } else {
+            ctx.textAlign = "left";
+            ctx.fillStyle = palette.muted;
+            ctx.font = "400 14.5px " + sans;
+            ctx.fillText("No provider sessions recorded in " + r.year + ".", 710, 184);
+          }
+
+          ctx.strokeStyle = palette.border;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(710, 294);
+          ctx.lineTo(1130, 294);
+          ctx.stroke();
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "400 13.5px " + mono;
+          ctx.fillText("Top model", 710, 324);
+          ctx.textAlign = "right";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "650 14.5px " + mono;
+          ctx.fillText(fitText(topModelText, 315), 1130, 324);
+
+          // Panel 3: Monthly rhythm
+          drawPanel(44, 370, 620, 234);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText("MONTHLY RHYTHM", 70, 402);
+          ctx.textAlign = "right";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "600 14px " + mono;
+          ctx.fillText(fitText(peakMonthLabel, 360), 638, 402);
+
+          drawSparkline(70, 424, 568, 108, 550, series);
+
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "400 14px " + sans;
+          ctx.fillText("Busiest day", 70, 582);
+          ctx.textAlign = "right";
+          ctx.fillStyle = palette.fg;
+          ctx.font = "600 14px " + mono;
+          ctx.fillText(fitText(peakDayText, 440), 638, 582);
+
+          // Panel 4: Activity & behavioral signals
+          drawPanel(684, 370, 472, 234);
+          ctx.textBaseline = "alphabetic";
+          ctx.textAlign = "left";
+          ctx.fillStyle = palette.muted;
+          ctx.font = "600 12.5px " + sans;
+          ctx.fillText("ACTIVITY & SIGNALS", 710, 402);
+          ctx.textAlign = "right";
+          ctx.font = "500 13px " + mono;
+          ctx.fillText(fitText(archNote, 230), 1130, 402);
+
+          const kw = (420 - 20) / 3;
+          if (behavior.hasAny) {
+            kpis.forEach(function (pair, idx) {
+              const kx = 710 + idx * (kw + 10);
+              roundRectPath(kx, 420, kw, 84, 10);
+              ctx.fillStyle = palette.surface2;
+              ctx.fill();
+              ctx.strokeStyle = palette.border;
+              ctx.lineWidth = 1;
+              ctx.stroke();
+
+              ctx.textAlign = "left";
+              ctx.fillStyle = palette.fg;
+              ctx.font = "700 24px " + mono;
+              ctx.fillText(fitText(pair[0], kw - 22), kx + 12, 458);
+              ctx.fillStyle = palette.muted;
+              ctx.font = "400 12.5px " + sans;
+              ctx.fillText(pair[1], kx + 12, 486);
+            });
+
+            roundRectPath(710, 518, 420, 66, 10);
+            ctx.fillStyle = palette.surface2;
+            ctx.fill();
+            ctx.strokeStyle = palette.border;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            const hasTopRow = Boolean(behavior.peakHour || behavior.longestDur);
+            const hasTools = behavior.tools.length > 0;
+            const row1Y = hasTopRow && hasTools ? 543 : 556;
+            const row2Y = hasTopRow && hasTools ? 569 : 556;
+
+            if (hasTopRow) {
+              ctx.textBaseline = "alphabetic";
+              ctx.textAlign = "left";
+              let leftX = 724;
+              if (behavior.peakHour) {
+                ctx.fillStyle = palette.muted;
+                ctx.font = "400 12px " + sans;
+                ctx.fillText("Peak hour", leftX, row1Y);
+                leftX += ctx.measureText("Peak hour").width + 7;
+                ctx.fillStyle = palette.fg;
+                ctx.font = "650 13.5px " + mono;
+                ctx.fillText(behavior.peakHour, leftX, row1Y);
+              }
+              if (behavior.longestDur) {
+                ctx.textAlign = behavior.peakHour ? "right" : "left";
+                const valStr = behavior.longestDur;
+                if (behavior.peakHour) {
+                  ctx.fillStyle = palette.fg;
+                  ctx.font = "650 13.5px " + mono;
+                  ctx.fillText(valStr, 1116, row1Y);
+                  const valW = ctx.measureText(valStr).width;
+                  ctx.fillStyle = palette.muted;
+                  ctx.font = "400 12px " + sans;
+                  ctx.fillText("Longest session", 1116 - valW - 7, row1Y);
+                } else {
+                  ctx.fillStyle = palette.muted;
+                  ctx.font = "400 12px " + sans;
+                  ctx.fillText("Longest session", 724, row1Y);
+                  const lblW = ctx.measureText("Longest session").width;
+                  ctx.fillStyle = palette.fg;
+                  ctx.font = "650 13.5px " + mono;
+                  ctx.fillText(valStr, 724 + lblW + 7, row1Y);
+                }
+              }
+            }
+
+            if (hasTools) {
+              ctx.textBaseline = "alphabetic";
+              ctx.textAlign = "left";
+              ctx.fillStyle = palette.muted;
+              ctx.font = "400 12px " + sans;
+              ctx.fillText("Top tools", 724, row2Y);
+              const lblW = ctx.measureText("Top tools").width;
+              ctx.fillStyle = palette.fg;
+              ctx.font = "650 13.5px " + mono;
+              const toolStr = behavior.tools.map(function (t) { return t.name; }).join(" · ");
+              ctx.fillText(fitText(toolStr, 392 - lblW - 8), 724 + lblW + 8, row2Y);
+            }
+          } else {
+            kpis.forEach(function (pair, idx) {
+              const kx = 710 + idx * (kw + 10);
+              roundRectPath(kx, 434, kw, 138, 11);
+              ctx.fillStyle = palette.surface2;
+              ctx.fill();
+              ctx.strokeStyle = palette.border;
+              ctx.lineWidth = 1;
+              ctx.stroke();
+
+              ctx.textAlign = "left";
+              ctx.fillStyle = palette.fg;
+              ctx.font = "700 28px " + mono;
+              ctx.fillText(fitText(pair[0], kw - 24), kx + 14, 496);
+              ctx.fillStyle = palette.muted;
+              ctx.font = "400 13.5px " + sans;
+              ctx.fillText(pair[1], kx + 14, 536);
+            });
+          }
+        }
+
+        // Coverage Footer
+        ctx.strokeStyle = palette.border;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(44, 620);
+        ctx.lineTo(W - 44, 620);
+        ctx.stroke();
+
+        ctx.textBaseline = "alphabetic";
+        ctx.textAlign = "left";
+        ctx.fillStyle = palette.subtle;
+        ctx.font = "400 13px " + mono;
+        const covFull = "Coverage: " + buildCoverageString(r);
+        ctx.fillText(fitText(covFull, W - 44 - 44 - 110), 44, 649);
+
+        ctx.textAlign = "right";
+        ctx.fillStyle = palette.muted;
+        ctx.font = "500 13px " + mono;
+        ctx.fillText("agentyear", W - 44, 649);
+
+        return canvas;
+      }
+
+      function renderPrivacyDialog() {
+        const body = document.getElementById("privacy-dialog-body");
+        const r = state.report;
+        if (!r) return;
+
+        const totals = r.totals || {};
+        const providers = Array.isArray(r.providers) ? r.providers : [];
+        const behavior = extractBehavioralSignals(r);
+
+        function row(label, value) {
+          return (
+            '<div class="audit-row">' +
+              '<div class="audit-k">' + escapeHtml(label) + '</div>' +
+              '<div class="audit-v">' + escapeHtml(value) + '</div>' +
+            '</div>'
+          );
+        }
+
+        const costSectionRows = state.hideUsd
+          ? row("USD visibility", "Hidden (Hide USD toggle active — omitted from card and exported PNG)")
+          : row("Est. API value", fmtUsd(r.costUsd) || "Unpriced") +
+            row("Cache savings", typeof r.cacheSavingsUsd === "number" && r.cacheSavingsUsd > 0 ? fmtUsd(r.cacheSavingsUsd) : "None / unpriced") +
+            (safeNum(r.unpricedSessionCount) > 0
+              ? row("Unpriced sessions", String(r.unpricedSessionCount))
+              : "");
+
+        const providerRows = providers.length > 0
+          ? providers
+              .map(function (p) {
+                return row(
+                  providerLabel(p.provider),
+                  fmtTokens(p.tokens && p.tokens.outputTokens) + " out · " +
+                    fmtTokens(p.totalTokens) + " total · " +
+                    fmtPct(p.share) + " · " +
+                    safeNum(p.sessionCount).toLocaleString("en-US") + " sessions"
+                );
+              })
+              .join("")
+          : row("Providers", "None recorded");
+
+        const behaviorRows = behavior.hasAny
+          ? (behavior.peakHour ? row("Peak local hour", behavior.peakHour) : "") +
+            (behavior.longestDur ? row("Longest session", behavior.longestDur + " (session ID omitted from card)") : "") +
+            (behavior.tools.length > 0
+              ? row(
+                  "Top tools (top 3)",
+                  behavior.tools
+                    .map(function (t) {
+                      return t.name + " (" + safeNum(t.calls).toLocaleString("en-US") + ")";
+                    })
+                    .join(", ")
+                )
+              : "")
+          : row("Behavioral signals", "None present (omitted from card)");
+
+        const coverageRows =
+          row("Footer line", buildCoverageString(r)) +
+          (Array.isArray(r.coverage)
+            ? r.coverage
+                .filter(function (c) { return c && c.partial && c.partialReason; })
+                .map(function (c) {
+                  return row(providerLabel(c.provider) + " note", c.partialReason);
+                })
+                .join("")
+            : "");
+
+        body.innerHTML =
+          '<div class="privacy-banner">' +
+            '<strong>Zero prompts · Zero repo names · Zero filesystem paths.</strong> ' +
+            'Only aggregated numeric counts, model/provider labels, and calendar date spans shown below appear on the card or exported PNG. Everything is generated locally in your browser.' +
+          '</div>' +
+
+          '<div>' +
+            '<h3 class="audit-section-title">Summary &amp; tokens</h3>' +
+            '<div class="audit-list">' +
+              row("Year & span", r.year + " · " + fmtDateSpan(r.dateSpan, r.year)) +
+              row("Host time zone", r.hostTimeZone || "Unknown") +
+              row("Archetype", (r.archetype ? r.archetype.title + " (" + r.archetype.note + ")" : "None")) +
+              row("Output tokens", fmtTokens(totals.outputTokens) + " (" + safeNum(totals.outputTokens).toLocaleString("en-US") + ")") +
+              (safeNum(totals.reasoningTokens) > 0
+                ? row("Reasoning (subset of output)", fmtTokens(totals.reasoningTokens) + " (never billed separately)")
+                : "") +
+              row("Uncached input", fmtTokens(totals.uncachedInputTokens)) +
+              row("Cache read", fmtTokens(totals.cachedInputTokens)) +
+              row("Cache write", fmtTokens(totals.cacheCreationTokens)) +
+              row("Total tokens", fmtTokens(r.totalTokens)) +
+            '</div>' +
+          '</div>' +
+
+          '<div>' +
+            '<h3 class="audit-section-title">Cost &amp; activity</h3>' +
+            '<div class="audit-list">' +
+              costSectionRows +
+              row("Active days / Sessions / Streak", safeNum(r.activeDays) + " days · " + safeNum(r.sessionCount).toLocaleString("en-US") + " sessions · " + safeNum(r.longestStreakDays) + "d best streak") +
+              row("Top model", r.topModel ? r.topModel.model + " (" + fmtPct(r.topModel.share) + ")" : "None") +
+              row("Busiest day", r.peakDay ? r.peakDay.localDay + " · " + fmtTokens(r.peakDay.outputTokens) + " out / " + fmtTokens(r.peakDay.totalTokens) + " total" : "None") +
+            '</div>' +
+          '</div>' +
+
+          '<div>' +
+            '<h3 class="audit-section-title">Providers</h3>' +
+            '<div class="audit-list">' + providerRows + '</div>' +
+          '</div>' +
+
+          '<div>' +
+            '<h3 class="audit-section-title">Behavioral highlights</h3>' +
+            '<div class="audit-list">' + behaviorRows + '</div>' +
+          '</div>' +
+
+          '<div>' +
+            '<h3 class="audit-section-title">Coverage footer</h3>' +
+            '<div class="audit-list">' + coverageRows + '</div>' +
+          '</div>';
+      }
+
+      let toastTimer = null;
+      function flashToast(msg) {
+        const el = document.getElementById("export-toast");
+        el.textContent = msg;
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.textContent = "";
+        }, 3200);
+      }
+
+      async function loadRecap() {
+        state.loading = true;
+        state.error = null;
+        setExportButtonsEnabled(false);
+        renderCard();
+        renderStudioNote(null);
+
+        try {
+          const response = await fetch("/api/recap.json", {
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+          });
+          if (!response.ok) {
+            throw new Error("HTTP " + response.status + " " + response.statusText);
+          }
+          const payload = await response.json();
+          if (!payload || typeof payload !== "object" || typeof payload.year !== "number") {
+            throw new Error("Invalid RecapReport payload from /api/recap.json");
+          }
+          state.report = payload;
+          state.loading = false;
+          state.error = null;
+          document.title = "agentyear · " + payload.year + " Recap Studio";
+          setExportButtonsEnabled(true);
+          renderCard();
+          renderStudioNote(payload);
+        } catch (err) {
+          state.report = null;
+          state.loading = false;
+          state.error = err && err.message ? err.message : "Failed to fetch /api/recap.json";
+          setExportButtonsEnabled(false);
+          renderCard();
+          renderStudioNote(null);
+        }
+      }
+
+      // Toolbar event listeners
+      document.getElementById("btn-bento").addEventListener("click", function () {
+        state.layout = "bento";
+        renderCard();
+      });
+
+      document.getElementById("btn-editorial").addEventListener("click", function () {
+        state.layout = "editorial";
+        renderCard();
+      });
+
+      document.getElementById("btn-dark").addEventListener("click", function () {
+        state.theme = "dark";
+        applyPageThemeOverride("dark");
+        renderCard();
+      });
+
+      document.getElementById("btn-light").addEventListener("click", function () {
+        state.theme = "light";
+        applyPageThemeOverride("light");
+        renderCard();
+      });
+
+      document.getElementById("btn-hide-usd").addEventListener("click", function () {
+        state.hideUsd = !state.hideUsd;
+        renderCard();
+        const dialog = document.getElementById("privacy-dialog");
+        if (dialog && dialog.open) {
+          renderPrivacyDialog();
+        }
+      });
+
+      const privacyDialog = document.getElementById("privacy-dialog");
+      document.getElementById("btn-whats-on-card").addEventListener("click", function () {
+        if (!state.report) return;
+        renderPrivacyDialog();
+        privacyDialog.showModal();
+      });
+
+      document.getElementById("btn-close-privacy").addEventListener("click", function () {
+        privacyDialog.close();
+      });
+
+      // Fallback light-dismiss for browsers without native <dialog closedby="any"> support
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        privacyDialog.addEventListener("click", function (event) {
+          if (event.target !== privacyDialog) return;
+          const rect = privacyDialog.getBoundingClientRect();
+          const isInside =
+            rect.top <= event.clientY &&
+            event.clientY <= rect.top + rect.height &&
+            rect.left <= event.clientX &&
+            event.clientX <= rect.left + rect.width;
+          if (!isInside) {
+            privacyDialog.close();
+          }
+        });
+      }
+
+      document.getElementById("btn-download-png").addEventListener("click", function () {
+        if (!state.report) return;
+        const canvas = renderCardToCanvas();
+        const filename = "agentyear-" + state.report.year + ".png";
+        const triggerDownload = function (href, revokeAfter) {
+          const link = document.createElement("a");
+          link.download = filename;
+          link.href = href;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          if (revokeAfter) {
+            setTimeout(function () {
+              URL.revokeObjectURL(href);
+            }, 1000);
+          }
+          flashToast("Downloaded " + filename + " (2400×1350)");
+        };
+
+        if (typeof canvas.toBlob === "function") {
+          canvas.toBlob(function (blob) {
+            if (blob) {
+              triggerDownload(URL.createObjectURL(blob), true);
+            } else {
+              triggerDownload(canvas.toDataURL("image/png"), false);
+            }
+          }, "image/png");
+        } else {
+          triggerDownload(canvas.toDataURL("image/png"), false);
+        }
+      });
+
+      document.getElementById("btn-copy-png").addEventListener("click", function () {
+        if (!state.report) return;
+        const canvas = renderCardToCanvas();
+        if (typeof canvas.toBlob !== "function") {
+          flashToast("Clipboard export unavailable; use Download PNG");
+          return;
+        }
+        canvas.toBlob(async function (blob) {
+          if (!blob) {
+            flashToast("PNG export failed");
+            return;
+          }
+          try {
+            if (navigator.clipboard && typeof window.ClipboardItem === "function") {
+              await navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
+              flashToast("Copied 2400×1350 PNG to clipboard");
+              return;
+            }
+          } catch (_err) {
+            // Fall through to helpful notice below
+          }
+          flashToast("Clipboard blocked in this browser; use Download PNG");
+        }, "image/png");
+      });
+
+      syncThemeControls();
+      loadRecap();
+    })();
+  </script>
+</body>
+</html>
