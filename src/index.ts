@@ -15,6 +15,7 @@ export {
   mergeSessionRecords,
   sessionDedupeKey,
   shouldReplaceSession,
+  shouldUpsertLedgerSession,
   type SessionSourceBatch,
   type TaggedSessionRecord,
 } from "./domain/dedupe.js";

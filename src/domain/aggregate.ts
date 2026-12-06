@@ -1,3 +1,4 @@
+import { formatLocalDay } from "./normalize.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
 import type {
   Archetype,
@@ -21,9 +22,10 @@ export interface AggregateRecapOptions {
   readonly year: number;
   readonly hostTimeZone: string;
   readonly sessions: readonly NormalizedSessionRecord[];
-  readonly coverage?: readonly ProviderCoverage[];
-  readonly generatedAtUtc?: string;
-  readonly topToolsLimit?: number;
+  readonly coverage?: readonly ProviderCoverage[] | undefined;
+  readonly generatedAtUtc?: string | undefined;
+  readonly asOfLocalDay?: string | undefined;
+  readonly topToolsLimit?: number | undefined;
 }
 
 export interface StreakSummary {
@@ -67,6 +69,7 @@ function parseUtcDayMs(day: string): number | null {
 
 export function computeStreaks(
   sortedUniqueDays: readonly string[],
+  asOfLocalDay?: string,
 ): StreakSummary {
   const timestamps: number[] = [];
   const seen = new Set<number>();
@@ -101,9 +104,22 @@ export function computeStreaks(
     }
   }
 
+  let currentStreakDays = currentRun;
+  if (asOfLocalDay !== undefined) {
+    const asOfMs = parseUtcDayMs(asOfLocalDay);
+    const lastDayMs = timestamps[timestamps.length - 1]!;
+    if (
+      asOfMs === null ||
+      asOfMs < lastDayMs ||
+      asOfMs - lastDayMs > MS_PER_DAY
+    ) {
+      currentStreakDays = 0;
+    }
+  }
+
   return {
     longestStreakDays,
-    currentStreakDays: currentRun,
+    currentStreakDays,
   };
 }
 
@@ -151,7 +167,8 @@ export function deriveArchetype(input: DeriveArchetypeInput): Archetype {
 
   if (
     input.peakLocalHour !== null &&
-    (input.peakLocalHour >= 22 ||
+    Number.isInteger(input.peakLocalHour) &&
+    ((input.peakLocalHour >= 22 && input.peakLocalHour <= 23) ||
       (input.peakLocalHour >= 0 && input.peakLocalHour <= 3))
   ) {
     return {
@@ -164,7 +181,7 @@ export function deriveArchetype(input: DeriveArchetypeInput): Archetype {
   return {
     id: "daily-builder",
     title: "Daily Builder",
-    note: `${input.activeDays} active days`,
+    note: `${input.activeDays} active ${input.activeDays === 1 ? "day" : "days"}`,
   };
 }
 
@@ -199,10 +216,11 @@ interface AdapterCoverageAccumulator {
 }
 
 export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
-  const yearPrefix = `${options.year}-`;
-  const yearSessions = options.sessions.filter((session) =>
-    session.localDay.startsWith(yearPrefix),
-  );
+  const generatedAtUtc = options.generatedAtUtc ?? new Date().toISOString();
+  const yearSessions = options.sessions.filter((session) => {
+    const utcMs = parseUtcDayMs(session.localDay);
+    return utcMs !== null && new Date(utcMs).getUTCFullYear() === options.year;
+  });
 
   let totals: NormalizedTokens = EMPTY_TOKENS;
   let costSum = 0;
@@ -226,14 +244,17 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     const sessionTotalTokens = totalTokenCount(session.totals);
     totals = sumTokens(totals, session.totals);
 
-    if (session.costUsd !== null) {
+    if (session.costUsd !== null && Number.isFinite(session.costUsd)) {
       costSum += session.costUsd;
       hasCost = true;
     } else {
       unpricedSessionCount += 1;
     }
 
-    if (session.cacheSavingsUsd !== null) {
+    if (
+      session.cacheSavingsUsd !== null &&
+      Number.isFinite(session.cacheSavingsUsd)
+    ) {
       cacheSavingsSum += session.cacheSavingsUsd;
       hasCacheSavings = true;
     }
@@ -262,13 +283,16 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     if (session.behavior !== null) {
       const hour = session.behavior.peakLocalHour;
       if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
-        const weight = Math.max(1, session.behavior.messageCount);
+        const rawWeight = Number.isFinite(session.behavior.messageCount)
+          ? session.behavior.messageCount
+          : 0;
+        const weight = Math.max(1, rawWeight);
         hourWeights[hour] = (hourWeights[hour] ?? 0) + weight;
         hasBehaviorHour = true;
       }
 
       const durationMs = session.behavior.durationMs;
-      if (durationMs !== null && durationMs > 0) {
+      if (durationMs !== null && Number.isFinite(durationMs) && durationMs > 0) {
         const candidate: LongestSessionSummary = {
           sessionId: session.sessionId,
           provider: session.provider,
@@ -284,7 +308,9 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
           (candidate.durationMs === longestSession.durationMs &&
             (candidate.outputTokens > longestSession.outputTokens ||
               (candidate.outputTokens === longestSession.outputTokens &&
-                candidate.sessionId < longestSession.sessionId)))
+                (candidate.sessionId < longestSession.sessionId ||
+                  (candidate.sessionId === longestSession.sessionId &&
+                    candidate.provider < longestSession.provider)))))
         ) {
           longestSession = candidate;
         }
@@ -293,7 +319,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
       for (const [toolName, calls] of Object.entries(
         session.behavior.toolCalls,
       )) {
-        if (calls > 0) {
+        if (Number.isFinite(calls) && calls > 0) {
           toolTotals.set(toolName, (toolTotals.get(toolName) ?? 0) + calls);
         }
       }
@@ -338,11 +364,14 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     providerAcc.sessionCount += 1;
     providerAcc.sources.add(session.source);
 
-    if (session.costUsd !== null) {
+    if (session.costUsd !== null && Number.isFinite(session.costUsd)) {
       providerAcc.costUsd += session.costUsd;
       providerAcc.hasCost = true;
     }
-    if (session.cacheSavingsUsd !== null) {
+    if (
+      session.cacheSavingsUsd !== null &&
+      Number.isFinite(session.cacheSavingsUsd)
+    ) {
       providerAcc.cacheSavingsUsd += session.cacheSavingsUsd;
       providerAcc.hasCacheSavings = true;
     }
@@ -363,8 +392,15 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
 
   const reportTotalTokens = totalTokenCount(totals);
   const sortedUniqueDays = Array.from(dayBuckets.keys()).sort(compareStrings);
-  const { longestStreakDays, currentStreakDays } =
-    computeStreaks(sortedUniqueDays);
+  const yearEndDay = `${String(options.year).padStart(4, "0")}-12-31`;
+  const derivedAsOfDay =
+    options.asOfLocalDay ?? formatLocalDay(generatedAtUtc, options.hostTimeZone);
+  const effectiveAsOfDay =
+    derivedAsOfDay > yearEndDay ? yearEndDay : derivedAsOfDay;
+  const { longestStreakDays, currentStreakDays } = computeStreaks(
+    sortedUniqueDays,
+    effectiveAsOfDay,
+  );
 
   const dateSpan = {
     earliestDay: sortedUniqueDays[0] ?? null,
@@ -416,10 +452,10 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     }
   }
 
-  const topToolsLimit = Math.max(
-    0,
-    options.topToolsLimit ?? DEFAULT_TOP_TOOLS_LIMIT,
-  );
+  const rawTopToolsLimit = options.topToolsLimit ?? DEFAULT_TOP_TOOLS_LIMIT;
+  const topToolsLimit = Number.isFinite(rawTopToolsLimit)
+    ? Math.max(0, Math.floor(rawTopToolsLimit))
+    : DEFAULT_TOP_TOOLS_LIMIT;
   const topTools: ToolUsageSummary[] = Array.from(toolTotals.entries())
     .map(([name, calls]) => ({ name, calls }))
     .sort((a, b) =>
@@ -478,13 +514,13 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     }
     if (cov.partial) {
       acc.partial = true;
-    }
-    if (
-      cov.partialReason !== null &&
-      cov.partialReason.length > 0 &&
-      !acc.partialReasons.includes(cov.partialReason)
-    ) {
-      acc.partialReasons.push(cov.partialReason);
+      if (
+        cov.partialReason !== null &&
+        cov.partialReason.length > 0 &&
+        !acc.partialReasons.includes(cov.partialReason)
+      ) {
+        acc.partialReasons.push(cov.partialReason);
+      }
     }
   }
 
@@ -556,7 +592,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
 
   return {
     year: options.year,
-    generatedAtUtc: options.generatedAtUtc ?? new Date().toISOString(),
+    generatedAtUtc,
     hostTimeZone: options.hostTimeZone,
     dateSpan,
     totals,

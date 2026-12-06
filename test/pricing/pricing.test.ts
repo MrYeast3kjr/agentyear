@@ -213,6 +213,24 @@ describe("lookupModelRate", () => {
     expect(
       lookupModelRate("opencode/deepseek-v4.1-flash-free")?.canonicalModel,
     ).toBe("deepseek-v4.1-flash");
+    expect(
+      lookupModelRate("claude-opus-5-5[1m]")?.canonicalModel,
+    ).toBe("claude-opus-5-5");
+    expect(
+      lookupModelRate("gemini-4-neon-high")?.canonicalModel,
+    ).toBe("gemini-4-neon");
+  });
+
+  it("rejects unlisted model-tier suffixes instead of mispricing to a parent SKU", () => {
+    expect(lookupModelRate("o3-mini")).toBeNull();
+    expect(lookupModelRate("o3-mini-high")).toBeNull();
+    expect(lookupModelRate("o3-pro")).toBeNull();
+    expect(lookupModelRate("gpt-5-nano")).toBeNull();
+    expect(lookupModelRate("gpt-5-nano-2025-08-07")).toBeNull();
+    expect(lookupModelRate("gpt-5-pro")).toBeNull();
+    expect(lookupModelRate("gpt-4.1-nano")).toBeNull();
+    expect(lookupModelRate("gpt-5-codex-mini")).toBeNull();
+    expect(lookupModelRate("gemini-2.5-flash-lite")).toBeNull();
   });
 
   it("returns null for unknown models, non-boundary prefixes, empty strings, and prototype keys", () => {

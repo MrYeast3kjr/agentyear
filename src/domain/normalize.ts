@@ -96,17 +96,20 @@ export function normalizeTokens(
   definition: TokenDefinition,
 ): NormalizedTokens {
   const inputTokens = sanitizeTokenCount(raw.inputTokens);
-  const cachedInputTokens = sanitizeTokenCount(raw.cachedInputTokens);
+  const rawCachedInputTokens = sanitizeTokenCount(raw.cachedInputTokens);
   const cacheCreationTokens = sanitizeTokenCount(raw.cacheCreationTokens);
   const outputTokens = sanitizeTokenCount(raw.outputTokens);
   const rawReasoningTokens = sanitizeTokenCount(raw.reasoningTokens);
 
   let uncachedInputTokens: number;
+  let cachedInputTokens: number;
   switch (definition) {
     case "openai-inclusive":
-      uncachedInputTokens = Math.max(0, inputTokens - cachedInputTokens);
+      cachedInputTokens = Math.min(rawCachedInputTokens, inputTokens);
+      uncachedInputTokens = inputTokens - cachedInputTokens;
       break;
     case "anthropic-split":
+      cachedInputTokens = rawCachedInputTokens;
       uncachedInputTokens = inputTokens;
       break;
     default: {
@@ -137,7 +140,9 @@ export function hashWorkspacePath(
     return null;
   }
 
-  const normalizedSlashes = trimmed.replaceAll("\\", "/");
+  const normalizedSlashes = trimmed
+    .replaceAll("\\", "/")
+    .replace(/^([a-z]):(?=\/|$)/, (_, drive: string) => `${drive.toUpperCase()}:`);
   const withoutTrailingSlashes = normalizedSlashes.replace(/\/+$/, "");
   const canonicalPath =
     withoutTrailingSlashes.length === 0 ? "/" : withoutTrailingSlashes;

@@ -34,7 +34,7 @@ describe("normalizeTokens", () => {
     });
   });
 
-  it("clamps uncachedInputTokens to zero when openai cached tokens exceed input tokens", () => {
+  it("clamps cachedInputTokens to inputTokens and uncachedInputTokens to zero for openai-inclusive logs", () => {
     expect(
       normalizeTokens(
         {
@@ -48,7 +48,7 @@ describe("normalizeTokens", () => {
       ),
     ).toEqual({
       uncachedInputTokens: 0,
-      cachedInputTokens: 250,
+      cachedInputTokens: 100,
       cacheCreationTokens: 15,
       outputTokens: 80,
       reasoningTokens: 20,
@@ -169,8 +169,13 @@ describe("hashWorkspacePath", () => {
       "C:/Users/Valen/Proyectos/agentyear///",
     );
 
+    const lowerDriveHash = hashWorkspacePath(
+      "c:\\Users\\Valen\\Proyectos\\agentyear",
+    );
+
     expect(winHash).toBe(expected);
     expect(posixHash).toBe(expected);
+    expect(lowerDriveHash).toBe(expected);
     expect(winHash).toMatch(/^[0-9a-f]{16}$/);
     expect(winHash).not.toContain("agentyear");
   });

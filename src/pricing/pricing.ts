@@ -12,7 +12,7 @@ export interface PricingSnapshot {
   readonly pricingVersion: string;
   readonly updatedAt: string;
   readonly models: Readonly<Record<string, ModelRate>>;
-  readonly aliases?: Readonly<Record<string, string>>;
+  readonly aliases?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface ResolvedModelRate {
@@ -49,6 +49,7 @@ const PROVIDER_PREFIXES: readonly string[] = [
 ];
 
 const TRAILING_TAG_PATTERNS: readonly RegExp[] = [
+  /\[\d+[km]\]$/,
   /:(thinking|free)$/,
   /-thinking$/,
   /@\d{8}$/,
@@ -59,6 +60,25 @@ const TRAILING_TAG_PATTERNS: readonly RegExp[] = [
 const CLAUDE_FAMILY_PREFIX = /^(?:claude|opus|sonnet|haiku)-/;
 
 const PREFIX_BOUNDARY_CHARS = new Set(["-", "_", ":", "@"]);
+
+const ALLOWED_PREFIX_SUFFIX_TAGS = new Set([
+  "preview",
+  "latest",
+  "exp",
+  "experimental",
+  "beta",
+  "alpha",
+  "free",
+  "high",
+  "medium",
+  "low",
+  "xhigh",
+  "max",
+  "fast",
+  "thinking",
+  "1m",
+  "200k",
+]);
 
 /**
  * Normalizes a raw provider model string into a clean lowercase lookup key.
@@ -165,15 +185,16 @@ function isBoundedPrefix(
   if (nextChar === undefined || !PREFIX_BOUNDARY_CHARS.has(nextChar)) {
     return false;
   }
-  // Avoid treating a minor-version continuation (e.g. `gpt-5-9` for `gpt-5`)
-  // as a suffix tag on an older major version.
-  if (
-    /\d$/.test(prefix) &&
-    /^-\d{1,2}(?:$|[-_:@])/.test(originalNormalized.slice(prefix.length))
-  ) {
+
+  const tail = originalNormalized.slice(prefix.length + 1);
+  if (tail.length === 0) {
     return false;
   }
-  return true;
+  const segments = tail.split(/[-_:@]+/);
+  return (
+    segments.length > 0 &&
+    segments.every((segment) => ALLOWED_PREFIX_SUFFIX_TAGS.has(segment))
+  );
 }
 
 function resolveBoundedPrefix(
@@ -217,7 +238,13 @@ function resolveBoundedPrefix(
         if (aliasRate === undefined) {
           continue;
         }
-        if (bestMatch === null || aliasKey.length > bestMatch.keyLength) {
+        if (
+          bestMatch === null ||
+          aliasKey.length > bestMatch.keyLength ||
+          (aliasKey.length === bestMatch.keyLength &&
+            !bestMatch.isCanonical &&
+            target < bestMatch.canonicalModel)
+        ) {
           bestMatch = {
             keyLength: aliasKey.length,
             isCanonical: false,

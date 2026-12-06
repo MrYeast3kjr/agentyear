@@ -32,13 +32,20 @@ function compareIsoTimestamps(a: string, b: string): number {
   const aFinite = Number.isFinite(aMs);
   const bFinite = Number.isFinite(bMs);
 
-  if (aFinite && bFinite && aMs !== bMs) {
+  if (aFinite && bFinite) {
     return aMs - bMs;
   }
   if (aFinite !== bFinite) {
     return aFinite ? -1 : 1;
   }
   return compareStrings(a, b);
+}
+
+function effectivePrecedence(entry: TaggedSessionRecord): number {
+  if (entry.origin === "ledger" && entry.record.source === "t3-cache") {
+    return ORIGIN_PRECEDENCE["t3-cache"];
+  }
+  return ORIGIN_PRECEDENCE[entry.origin];
 }
 
 export function sessionDedupeKey(
@@ -51,8 +58,8 @@ export function shouldReplaceSession(
   existing: TaggedSessionRecord,
   candidate: TaggedSessionRecord,
 ): boolean {
-  const existingPrecedence = ORIGIN_PRECEDENCE[existing.origin];
-  const candidatePrecedence = ORIGIN_PRECEDENCE[candidate.origin];
+  const existingPrecedence = effectivePrecedence(existing);
+  const candidatePrecedence = effectivePrecedence(candidate);
 
   if (candidatePrecedence !== existingPrecedence) {
     return candidatePrecedence > existingPrecedence;
@@ -77,6 +84,61 @@ export function shouldReplaceSession(
     return (
       candidate.record.totals.outputTokens > existing.record.totals.outputTokens
     );
+  }
+
+  return candidate.record.behavior !== null && existing.record.behavior === null;
+}
+
+/**
+ * Monotonic ledger-upsert predicate (ARCHITECTURE.md §5): replaces an archived
+ * record only when the candidate has equal or higher effective precedence and
+ * does not regress `endedAtUtc` or `totals.outputTokens`.
+ */
+export function shouldUpsertLedgerSession(
+  existing: TaggedSessionRecord,
+  candidate: TaggedSessionRecord,
+): boolean {
+  const existingPrecedence = effectivePrecedence(existing);
+  const candidatePrecedence = effectivePrecedence(candidate);
+
+  if (candidatePrecedence < existingPrecedence) {
+    return false;
+  }
+
+  const existingEndMs = Date.parse(existing.record.endedAtUtc);
+  const candidateEndMs = Date.parse(candidate.record.endedAtUtc);
+  const existingEndValid = Number.isFinite(existingEndMs);
+  const candidateEndValid = Number.isFinite(candidateEndMs);
+  const existingOutput = existing.record.totals.outputTokens;
+  const candidateOutput = candidate.record.totals.outputTokens;
+
+  if (candidatePrecedence > existingPrecedence) {
+    // Higher-fidelity source (e.g. native over t3-cache) upgrades the archive,
+    // unless a native scan is strictly older or smaller than a native-backed archive.
+    if (
+      existing.origin === "ledger" &&
+      existing.record.source !== "t3-cache" &&
+      ((existingEndValid && candidateEndValid && candidateEndMs < existingEndMs) ||
+        candidateOutput < existingOutput)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  const isNewerEnd =
+    existingEndValid && candidateEndValid
+      ? candidateEndMs > existingEndMs
+      : candidateEndValid && !existingEndValid;
+  const isOlderEnd =
+    existingEndValid && candidateEndValid && candidateEndMs < existingEndMs;
+
+  if (isOlderEnd || candidateOutput < existingOutput) {
+    return false;
+  }
+
+  if (isNewerEnd || candidateOutput > existingOutput) {
+    return true;
   }
 
   return candidate.record.behavior !== null && existing.record.behavior === null;

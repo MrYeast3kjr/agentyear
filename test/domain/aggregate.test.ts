@@ -420,6 +420,37 @@ describe("aggregateRecap", () => {
     });
   });
 
+  it("anchors currentStreakDays to asOfLocalDay and ignores malformed localDay records", () => {
+    const activeReport = aggregateRecap({
+      year: 2026,
+      hostTimeZone: "UTC",
+      generatedAtUtc: "2026-05-03T12:00:00.000Z",
+      sessions: [
+        makeSession({ sessionId: "d1", localDay: "2026-05-01" }),
+        makeSession({ sessionId: "d2", localDay: "2026-05-02" }),
+        makeSession({ sessionId: "bad", localDay: "2026-02-30" }),
+      ],
+    });
+
+    expect(activeReport.sessionCount).toBe(2);
+    expect(activeReport.activeDays).toBe(2);
+    expect(activeReport.longestStreakDays).toBe(2);
+    expect(activeReport.currentStreakDays).toBe(2);
+
+    const staleReport = aggregateRecap({
+      year: 2026,
+      hostTimeZone: "UTC",
+      generatedAtUtc: "2026-12-06T12:00:00.000Z",
+      sessions: [
+        makeSession({ sessionId: "d1", localDay: "2026-05-01" }),
+        makeSession({ sessionId: "d2", localDay: "2026-05-02" }),
+      ],
+    });
+
+    expect(staleReport.longestStreakDays).toBe(2);
+    expect(staleReport.currentStreakDays).toBe(0);
+  });
+
   it("filters out sessions from other years", () => {
     const report = aggregateRecap({
       year: 2026,
@@ -550,7 +581,7 @@ describe("aggregateRecap", () => {
     expect(report.sessionCount).toBe(3);
     expect(report.activeDays).toBe(3);
     expect(report.longestStreakDays).toBe(2);
-    expect(report.currentStreakDays).toBe(2);
+    expect(report.currentStreakDays).toBe(0);
 
     // Monthly buckets: Feb (index 1) = 6500 (output 2000), May (index 4) = 7500 (output 1500)
     expect(report.monthlyTokens[1]).toBe(6_500);

@@ -3,6 +3,7 @@ import {
   mergeSessionRecords,
   sessionDedupeKey,
   shouldReplaceSession,
+  shouldUpsertLedgerSession,
 } from "../../src/domain/dedupe.js";
 import type {
   BehavioralSignals,
@@ -359,6 +360,95 @@ describe("mergeSessionRecords", () => {
       ["2026-05-01T10:00:00Z", "codex", "a", "host-1"],
       ["2026-05-01T10:00:00.500Z", "claude", "later", "host-1"],
     ]);
+  });
+
+  it("treats equivalent UTC instant formats as equal before provider tie-breaking", () => {
+    const merged = mergeSessionRecords([
+      {
+        origin: "native",
+        sessions: [
+          makeSession({
+            startedAtUtc: "2026-05-01T10:00:00.000Z",
+            provider: "codex",
+            source: "codex",
+            sessionId: "s1",
+          }),
+          makeSession({
+            startedAtUtc: "2026-05-01T10:00:00Z",
+            provider: "claude",
+            source: "claude",
+            sessionId: "s1",
+          }),
+        ],
+      },
+    ]);
+
+    expect(merged.map((r) => r.provider)).toEqual(["claude", "codex"]);
+  });
+
+  it("does not promote t3-cache-sourced ledger records above fresher live t3-cache scans", () => {
+    const archivedCache = makeSession({
+      sessionId: "cached-1",
+      source: "t3-cache",
+      endedAtUtc: "2026-04-10T10:05:00.000Z",
+      totals: makeTokens({ outputTokens: 100 }),
+      behavior: null,
+    });
+    const fresherLiveCache = makeSession({
+      sessionId: "cached-1",
+      source: "t3-cache",
+      endedAtUtc: "2026-04-10T10:25:00.000Z",
+      totals: makeTokens({ outputTokens: 350 }),
+      behavior: null,
+    });
+
+    const merged = mergeSessionRecords([
+      { origin: "ledger", sessions: [archivedCache] },
+      { origin: "t3-cache", sessions: [fresherLiveCache] },
+    ]);
+
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.totals.outputTokens).toBe(350);
+  });
+
+  it("refuses regressive overwrites in shouldUpsertLedgerSession", () => {
+    const completeArchive = makeSession({
+      sessionId: "s-archive",
+      source: "claude",
+      endedAtUtc: "2026-04-10T10:30:00.000Z",
+      totals: makeTokens({ outputTokens: 900 }),
+    });
+    const truncatedNative = makeSession({
+      sessionId: "s-archive",
+      source: "claude",
+      endedAtUtc: "2026-04-10T10:15:00.000Z",
+      totals: makeTokens({ outputTokens: 200 }),
+    });
+    const extendedNative = makeSession({
+      sessionId: "s-archive",
+      source: "claude",
+      endedAtUtc: "2026-04-10T10:45:00.000Z",
+      totals: makeTokens({ outputTokens: 1200 }),
+    });
+
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "native", record: truncatedNative },
+      ),
+    ).toBe(false);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "native", record: extendedNative },
+      ),
+    ).toBe(true);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "t3-cache", record: extendedNative },
+      ),
+    ).toBe(false);
   });
 
   it("deduplicates duplicate records within the same batch using equal-origin tie-breakers", () => {
