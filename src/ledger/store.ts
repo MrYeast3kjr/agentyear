@@ -1,0 +1,544 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  mergeSessionRecords,
+  sessionDedupeKey,
+  shouldReplaceSession,
+  shouldUpsertLedgerSession,
+  type TaggedSessionRecord,
+} from "../domain/dedupe.js";
+import {
+  PROVIDER_IDS,
+  type BehavioralSignals,
+  type NormalizedSessionRecord,
+  type NormalizedTokens,
+  type ProviderId,
+  type RecordOrigin,
+  type SourceId,
+  type TokenDefinition,
+} from "../domain/types.js";
+
+const MONTHLY_LEDGER_FILE_PATTERN = /^\d{4}-\d{2}\.jsonl$/;
+const MONTH_KEY_PATTERN = /^\d{4}-\d{2}$/;
+const SAFE_HOST_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+const PROVIDER_ID_SET: ReadonlySet<string> = new Set(PROVIDER_IDS);
+const SOURCE_ID_SET: ReadonlySet<string> = new Set<SourceId>([
+  ...PROVIDER_IDS,
+  "t3-cache",
+]);
+
+export interface ReadLedgerOptions {
+  readonly year?: number | undefined;
+}
+
+export interface IncomingLedgerRecord {
+  readonly origin: RecordOrigin;
+  readonly record: NormalizedSessionRecord;
+}
+
+export interface UpsertLedgerResult {
+  readonly added: number;
+  readonly updated: number;
+  readonly skipped: number;
+  readonly filesWritten: number;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNonNegativeNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function isNormalizedTokens(value: unknown): value is NormalizedTokens {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    isFiniteNonNegativeNumber(value["uncachedInputTokens"]) &&
+    isFiniteNonNegativeNumber(value["cachedInputTokens"]) &&
+    isFiniteNonNegativeNumber(value["cacheCreationTokens"]) &&
+    isFiniteNonNegativeNumber(value["outputTokens"]) &&
+    isFiniteNonNegativeNumber(value["reasoningTokens"])
+  );
+}
+
+function isBehavioralSignals(value: unknown): value is BehavioralSignals {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (!isRecord(value["toolCalls"])) {
+    return false;
+  }
+  for (const count of Object.values(value["toolCalls"])) {
+    if (!isFiniteNonNegativeNumber(count)) {
+      return false;
+    }
+  }
+  const durationMs = value["durationMs"];
+  if (
+    durationMs !== null &&
+    (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0)
+  ) {
+    return false;
+  }
+  const messageCount = value["messageCount"];
+  const peakLocalHour = value["peakLocalHour"];
+  return (
+    isFiniteNonNegativeNumber(messageCount) &&
+    typeof peakLocalHour === "number" &&
+    Number.isInteger(peakLocalHour) &&
+    peakLocalHour >= 0 &&
+    peakLocalHour <= 23
+  );
+}
+
+function isTokenDefinition(value: unknown): value is TokenDefinition {
+  return value === "anthropic-split" || value === "openai-inclusive";
+}
+
+function isNormalizedSessionRecord(
+  value: unknown,
+): value is NormalizedSessionRecord {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (value["schemaVersion"] !== 1) {
+    return false;
+  }
+
+  const hostId = value["hostId"];
+  const hostTimeZone = value["hostTimeZone"];
+  const provider = value["provider"];
+  const source = value["source"];
+  const sessionId = value["sessionId"];
+  const workspaceHash = value["workspaceHash"];
+  const startedAtUtc = value["startedAtUtc"];
+  const endedAtUtc = value["endedAtUtc"];
+  const localDay = value["localDay"];
+  const primaryModel = value["primaryModel"];
+  const models = value["models"];
+  const totals = value["totals"];
+  const tokenDefinitionApplied = value["tokenDefinitionApplied"];
+  const costUsd = value["costUsd"];
+  const cacheSavingsUsd = value["cacheSavingsUsd"];
+  const pricingVersion = value["pricingVersion"];
+  const behavior = value["behavior"];
+
+  if (
+    typeof hostId !== "string" ||
+    hostId.length === 0 ||
+    typeof hostTimeZone !== "string" ||
+    typeof provider !== "string" ||
+    !PROVIDER_ID_SET.has(provider) ||
+    typeof source !== "string" ||
+    !SOURCE_ID_SET.has(source) ||
+    typeof sessionId !== "string" ||
+    sessionId.length === 0 ||
+    (workspaceHash !== null && typeof workspaceHash !== "string") ||
+    typeof startedAtUtc !== "string" ||
+    typeof endedAtUtc !== "string" ||
+    typeof localDay !== "string" ||
+    localDay.length === 0 ||
+    typeof primaryModel !== "string" ||
+    !isRecord(models) ||
+    !isNormalizedTokens(totals) ||
+    !isTokenDefinition(tokenDefinitionApplied) ||
+    (costUsd !== null &&
+      (typeof costUsd !== "number" || !Number.isFinite(costUsd))) ||
+    (cacheSavingsUsd !== null &&
+      (typeof cacheSavingsUsd !== "number" ||
+        !Number.isFinite(cacheSavingsUsd))) ||
+    typeof pricingVersion !== "string" ||
+    (behavior !== null && !isBehavioralSignals(behavior))
+  ) {
+    return false;
+  }
+
+  for (const modelTokens of Object.values(models)) {
+    if (!isNormalizedTokens(modelTokens)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function sanitizeRecordForLedger(
+  record: NormalizedSessionRecord,
+): NormalizedSessionRecord {
+  const models: Record<string, NormalizedTokens> = {};
+  for (const [modelName, tokens] of Object.entries(record.models)) {
+    models[modelName] = {
+      uncachedInputTokens: tokens.uncachedInputTokens,
+      cachedInputTokens: tokens.cachedInputTokens,
+      cacheCreationTokens: tokens.cacheCreationTokens,
+      outputTokens: tokens.outputTokens,
+      reasoningTokens: tokens.reasoningTokens,
+    };
+  }
+
+  let behavior: BehavioralSignals | null = null;
+  if (record.behavior !== null) {
+    const toolCalls: Record<string, number> = {};
+    for (const [toolName, count] of Object.entries(record.behavior.toolCalls)) {
+      toolCalls[toolName] = count;
+    }
+    behavior = {
+      toolCalls,
+      durationMs: record.behavior.durationMs,
+      messageCount: record.behavior.messageCount,
+      peakLocalHour: record.behavior.peakLocalHour,
+    };
+  }
+
+  return {
+    schemaVersion: 1,
+    hostId: record.hostId,
+    hostTimeZone: record.hostTimeZone,
+    provider: record.provider as ProviderId,
+    source: record.source as SourceId,
+    sessionId: record.sessionId,
+    workspaceHash: record.workspaceHash,
+    startedAtUtc: record.startedAtUtc,
+    endedAtUtc: record.endedAtUtc,
+    localDay: record.localDay,
+    primaryModel: record.primaryModel,
+    models,
+    totals: {
+      uncachedInputTokens: record.totals.uncachedInputTokens,
+      cachedInputTokens: record.totals.cachedInputTokens,
+      cacheCreationTokens: record.totals.cacheCreationTokens,
+      outputTokens: record.totals.outputTokens,
+      reasoningTokens: record.totals.reasoningTokens,
+    },
+    tokenDefinitionApplied: record.tokenDefinitionApplied,
+    costUsd: record.costUsd,
+    cacheSavingsUsd: record.cacheSavingsUsd,
+    pricingVersion: record.pricingVersion,
+    behavior,
+  };
+}
+
+function compareStrings(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  return 0;
+}
+
+function compareIsoTimestamps(a: string, b: string): number {
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  const aFinite = Number.isFinite(aMs);
+  const bFinite = Number.isFinite(bMs);
+
+  if (aFinite && bFinite) {
+    return aMs - bMs;
+  }
+  if (aFinite !== bFinite) {
+    return aFinite ? -1 : 1;
+  }
+  return compareStrings(a, b);
+}
+
+function compareSessionRecords(
+  a: NormalizedSessionRecord,
+  b: NormalizedSessionRecord,
+): number {
+  const startDiff = compareIsoTimestamps(a.startedAtUtc, b.startedAtUtc);
+  if (startDiff !== 0) {
+    return startDiff;
+  }
+  const providerDiff = compareStrings(a.provider, b.provider);
+  if (providerDiff !== 0) {
+    return providerDiff;
+  }
+  const sessionDiff = compareStrings(a.sessionId, b.sessionId);
+  if (sessionDiff !== 0) {
+    return sessionDiff;
+  }
+  return compareStrings(a.hostId, b.hostId);
+}
+
+function isSafeHostId(hostId: string): boolean {
+  return (
+    hostId.length > 0 &&
+    hostId !== "." &&
+    hostId !== ".." &&
+    SAFE_HOST_ID_PATTERN.test(hostId)
+  );
+}
+
+export async function atomicWriteFile(
+  filePath: string,
+  content: string,
+): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const rand = randomBytes(6).toString("hex");
+  const tmpPath = `${filePath}.tmp-${process.pid}-${rand}`;
+  try {
+    await writeFile(tmpPath, content, "utf8");
+    await rename(tmpPath, filePath);
+  } catch (error) {
+    await unlink(tmpPath).catch(() => {});
+    throw error;
+  }
+}
+
+function parseJsonlRecords(raw: string): NormalizedSessionRecord[] {
+  const records: NormalizedSessionRecord[] = [];
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (isNormalizedSessionRecord(parsed)) {
+      records.push(parsed);
+    }
+  }
+  return records;
+}
+
+async function readMonthlyFile(
+  filePath: string,
+): Promise<NormalizedSessionRecord[]> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT"
+    ) {
+      return [];
+    }
+    throw error;
+  }
+  return parseJsonlRecords(raw);
+}
+
+export function resolveAgentyearHome(
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+): string {
+  const override = env["AGENTYEAR_HOME"]?.trim();
+  if (override && override.length > 0) {
+    return override;
+  }
+  return path.join(homeDir, ".agentyear");
+}
+
+export async function getOrCreateHostId(agentyearHome: string): Promise<string> {
+  const hostIdPath = path.join(agentyearHome, "host-id");
+
+  try {
+    const existing = (await readFile(hostIdPath, "utf8")).trim();
+    if (existing.length > 0) {
+      return existing;
+    }
+  } catch (error) {
+    const isNotFound =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT";
+    if (!isNotFound) {
+      throw error;
+    }
+  }
+
+  const hostId = randomUUID();
+  await mkdir(agentyearHome, { recursive: true });
+  await atomicWriteFile(hostIdPath, `${hostId}\n`);
+  return hostId;
+}
+
+export async function readLedgerSessions(
+  agentyearHome: string,
+  options?: ReadLedgerOptions,
+): Promise<readonly NormalizedSessionRecord[]> {
+  const ledgerV1Dir = path.join(agentyearHome, "ledger", "v1");
+  let hostEntries;
+  try {
+    hostEntries = await readdir(ledgerV1Dir, { withFileTypes: true });
+  } catch (error) {
+    const isNotFound =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT";
+    if (isNotFound) {
+      return [];
+    }
+    throw error;
+  }
+
+  const yearPrefix =
+    options?.year !== undefined ? `${options.year}-` : undefined;
+  const collected: NormalizedSessionRecord[] = [];
+
+  for (const hostEntry of hostEntries) {
+    if (!hostEntry.isDirectory()) {
+      continue;
+    }
+    const hostDir = path.join(ledgerV1Dir, hostEntry.name);
+    let monthEntries;
+    try {
+      monthEntries = await readdir(hostDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const monthEntry of monthEntries) {
+      if (!monthEntry.isFile()) {
+        continue;
+      }
+      if (!MONTHLY_LEDGER_FILE_PATTERN.test(monthEntry.name)) {
+        continue;
+      }
+      if (yearPrefix !== undefined && !monthEntry.name.startsWith(yearPrefix)) {
+        continue;
+      }
+
+      const filePath = path.join(hostDir, monthEntry.name);
+      try {
+        const records = await readMonthlyFile(filePath);
+        collected.push(...records);
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  if (collected.length === 0) {
+    return [];
+  }
+
+  return mergeSessionRecords([{ origin: "ledger", sessions: collected }]);
+}
+
+export async function upsertLedgerSessions(
+  agentyearHome: string,
+  incoming: readonly IncomingLedgerRecord[],
+): Promise<UpsertLedgerResult> {
+  if (incoming.length === 0) {
+    return { added: 0, updated: 0, skipped: 0, filesWritten: 0 };
+  }
+
+  const ledgerV1Dir = path.join(agentyearHome, "ledger", "v1");
+  const resolvedLedgerV1 = path.resolve(ledgerV1Dir);
+  const grouped = new Map<
+    string,
+    {
+      readonly hostId: string;
+      readonly monthKey: string;
+      readonly items: IncomingLedgerRecord[];
+    }
+  >();
+
+  for (const item of incoming) {
+    const { hostId, localDay } = item.record;
+    if (!isSafeHostId(hostId)) {
+      throw new Error(`Invalid path-unsafe hostId for ledger: "${hostId}"`);
+    }
+    const monthKey = localDay.slice(0, 7);
+    if (!MONTH_KEY_PATTERN.test(monthKey)) {
+      throw new Error(
+        `Invalid localDay "${localDay}" for ledger month key: expected YYYY-MM`,
+      );
+    }
+
+    const groupKey = `${hostId}\0${monthKey}`;
+    let group = grouped.get(groupKey);
+    if (group === undefined) {
+      group = { hostId, monthKey, items: [] };
+      grouped.set(groupKey, group);
+    }
+    group.items.push(item);
+  }
+
+  let added = 0;
+  let updated = 0;
+  let skipped = 0;
+  let filesWritten = 0;
+
+  for (const group of grouped.values()) {
+    const hostDir = path.join(ledgerV1Dir, group.hostId);
+    const resolvedHostDir = path.resolve(hostDir);
+    if (
+      resolvedHostDir !== path.join(resolvedLedgerV1, group.hostId) ||
+      !resolvedHostDir.startsWith(`${resolvedLedgerV1}${path.sep}`)
+    ) {
+      throw new Error(
+        `Host ledger directory escapes ledger root: "${group.hostId}"`,
+      );
+    }
+
+    const filePath = path.join(hostDir, `${group.monthKey}.jsonl`);
+    const existingRecords = await readMonthlyFile(filePath);
+    const recordMap = new Map<string, TaggedSessionRecord>();
+
+    for (const record of existingRecords) {
+      const key = sessionDedupeKey(record);
+      const tagged: TaggedSessionRecord = { origin: "ledger", record };
+      const prev = recordMap.get(key);
+      if (prev === undefined || shouldReplaceSession(prev, tagged)) {
+        recordMap.set(key, tagged);
+      }
+    }
+
+    let dirty = false;
+
+    for (const item of group.items) {
+      const sanitizedRecord = sanitizeRecordForLedger(item.record);
+      const key = sessionDedupeKey(sanitizedRecord);
+      const existing = recordMap.get(key);
+
+      if (existing === undefined) {
+        recordMap.set(key, { origin: "ledger", record: sanitizedRecord });
+        added += 1;
+        dirty = true;
+        continue;
+      }
+
+      const candidate: TaggedSessionRecord = {
+        origin: item.origin,
+        record: sanitizedRecord,
+      };
+      if (shouldUpsertLedgerSession(existing, candidate)) {
+        recordMap.set(key, { origin: "ledger", record: sanitizedRecord });
+        updated += 1;
+        dirty = true;
+      } else {
+        skipped += 1;
+      }
+    }
+
+    if (dirty) {
+      const sorted = Array.from(recordMap.values(), (entry) => entry.record).sort(
+        compareSessionRecords,
+      );
+      const serialized = `${sorted.map((record) => JSON.stringify(record)).join("\n")}\n`;
+      await atomicWriteFile(filePath, serialized);
+      filesWritten += 1;
+    }
+  }
+
+  return { added, updated, skipped, filesWritten };
+}

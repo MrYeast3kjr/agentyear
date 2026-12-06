@@ -74,9 +74,36 @@ export {
 export {
   parseCliArgs,
   runCli,
+  type CliCommand,
   type CliIo,
   type ParsedCliArgs,
 } from "./cli.js";
+export {
+  AGENTYEAR_HOOK_COMMAND,
+  planKeepChanges,
+  runKeep,
+  runKeepUninstall,
+  runSnapshot,
+  type KeepConfig,
+  type KeepOptions,
+  type KeepResult,
+  type PlanKeepOptions,
+  type PlannedFileChange,
+  type SettingBackup,
+  type SnapshotOptions,
+  type SnapshotResult,
+  type UninstallOptions,
+  type UninstallResult,
+} from "./ledger/keep.js";
+export {
+  getOrCreateHostId,
+  readLedgerSessions,
+  resolveAgentyearHome,
+  upsertLedgerSessions,
+  type IncomingLedgerRecord,
+  type ReadLedgerOptions,
+  type UpsertLedgerResult,
+} from "./ledger/store.js";
 export {
   loadStudioTemplate,
   openBrowser,
