@@ -27,6 +27,7 @@ export interface ScanAllAdaptersOptions {
   readonly hostId: string;
   readonly hostTimeZone: string;
   readonly adapters?: readonly ProviderAdapter[] | undefined;
+  readonly ledgerSessions?: readonly NormalizedSessionRecord[] | undefined;
 }
 
 export interface ScanAllAdaptersResult {
@@ -69,6 +70,10 @@ export async function scanAllAdapters(
     batches.push({ origin, sessions: result.sessions });
     coverage.push(...result.coverage);
     warnings.push(...result.warnings);
+  }
+
+  if (options.ledgerSessions && options.ledgerSessions.length > 0) {
+    batches.push({ origin: "ledger", sessions: options.ledgerSessions });
   }
 
   return {

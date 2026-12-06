@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -160,5 +160,98 @@ describe("agentyear CLI E2E", () => {
     const unknownFlagCtx = await createFixtureIo();
     expect(await runCli(["--bogus-flag"], unknownFlagCtx.io)).toBe(1);
     expect(unknownFlagCtx.getStderr().length).toBeGreaterThan(0);
+  });
+
+  it("runs keep --dry-run, keep --yes --hook, snapshot --quiet, recovers pruned sessions from ledger, and reverts cleanly on --uninstall", async () => {
+    const tempHome = await mkdtemp(path.join(os.tmpdir(), "agentyear-m4-cli-"));
+    tempDirs.push(tempHome);
+
+    const agentyearHome = path.join(tempHome, "agentyear-state");
+    const claudeDir = path.join(tempHome, "claude-config");
+    await mkdir(claudeDir, { recursive: true });
+    const claudeSettingsPath = path.join(claudeDir, "settings.json");
+    await writeFile(
+      claudeSettingsPath,
+      `${JSON.stringify({ cleanupPeriodDays: 30, theme: "dark" }, null, 2)}\n`,
+      "utf8",
+    );
+
+    const makeIo = (envOverrides: NodeJS.ProcessEnv = {}) => {
+      let stdoutBuf = "";
+      let stderrBuf = "";
+      return {
+        io: {
+          env: {
+            AGENTYEAR_HOME: agentyearHome,
+            CLAUDE_CONFIG_DIR: claudeDir,
+            CODEX_HOME: path.join(path.resolve("test/fixtures"), "codex"),
+            ANTIGRAVITY_DATA_DIR: path.join(path.resolve("test/fixtures"), "antigravity"),
+            ...envOverrides,
+          },
+          homeDir: tempHome,
+          stdout: (t: string) => {
+            stdoutBuf += t;
+          },
+          stderr: (t: string) => {
+            stderrBuf += t;
+          },
+          isTTY: false,
+          now: new Date("2026-12-06T20:00:00.000Z"),
+          hostTimeZone: "UTC",
+        },
+        getStdout: () => stdoutBuf,
+        getStderr: () => stderrBuf,
+      };
+    };
+
+    // 1. Dry-run plans edits without modifying settings.json
+    const dryRun = makeIo();
+    expect(await runCli(["keep", "--dry-run", "--hook"], dryRun.io)).toBe(0);
+    expect(dryRun.getStdout()).toContain("Dry run complete");
+    const afterDryRun = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as Record<string, unknown>;
+    expect(afterDryRun["cleanupPeriodDays"]).toBe(30);
+
+    // 2. Apply keep --yes --hook and archive fixtures into ledger
+    const apply = makeIo();
+    expect(await runCli(["keep", "--yes", "--hook"], apply.io)).toBe(0);
+    expect(apply.getStdout()).toContain("Ledger snapshot: +");
+    const afterKeep = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as Record<string, unknown>;
+    expect(afterKeep["cleanupPeriodDays"]).toBe(365);
+    expect(afterKeep["theme"]).toBe("dark");
+    expect(afterKeep["hooks"]).toBeDefined();
+
+    // 3. Quiet snapshot emits no stdout and is idempotent
+    const snap = makeIo();
+    expect(await runCli(["snapshot", "--quiet", "--year", "2026"], snap.io)).toBe(0);
+    expect(snap.getStdout()).toBe("");
+    expect(snap.getStderr()).toBe("");
+
+    // 4. Default recap recovers sessions from ledger even when raw provider env dirs are absent
+    const recapFromLedger = makeIo({
+      CODEX_HOME: path.join(tempHome, "empty-codex"),
+      ANTIGRAVITY_DATA_DIR: path.join(tempHome, "empty-ag"),
+    });
+    expect(await runCli(["--json", "--year", "2026"], recapFromLedger.io)).toBe(0);
+    const report = JSON.parse(recapFromLedger.getStdout()) as RecapReport;
+    expect(report.sessionCount).toBeGreaterThanOrEqual(2);
+    expect(report.providers.map((p) => p.provider)).toContain("codex");
+
+    // 5. Uninstall reverts settings & hook while preserving the ledger
+    const uninstall = makeIo();
+    expect(await runCli(["keep", "--uninstall"], uninstall.io)).toBe(0);
+    expect(uninstall.getStdout()).toContain("Ledger preserved");
+    const afterUninstall = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as Record<string, unknown>;
+    expect(afterUninstall["cleanupPeriodDays"]).toBe(30);
+    expect(afterUninstall["theme"]).toBe("dark");
+    expect(afterUninstall["hooks"]).toBeUndefined();
+
+    // Ledger still recovers sessions after uninstall
+    const recapAfterUninstall = makeIo({
+      CODEX_HOME: path.join(tempHome, "empty-codex"),
+      ANTIGRAVITY_DATA_DIR: path.join(tempHome, "empty-ag"),
+    });
+    expect(await runCli(["--json", "--year", "2026"], recapAfterUninstall.io)).toBe(0);
+    const reportAfter = JSON.parse(recapAfterUninstall.getStdout()) as RecapReport;
+    expect(reportAfter.sessionCount).toBe(report.sessionCount);
   });
 });
