@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Conventional Commit PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node -e '
+            const title = process.env.PR_TITLE || "";
+            const pattern = /^(feat|fix|docs|refactor|test|perf|ci|chore)(\([a-z0-9-]+\))?!?: .{3,}$/;
+            if (!pattern.test(title)) {
+              console.error(`Invalid PR title: "${title}"`);
+              console.error("Expected Conventional Commit format: <type>(<optional scope>): <summary>");
+              console.error("Allowed types: feat, fix, docs, refactor, test, perf, ci, chore");
+              process.exit(1);
+            }
+            console.log(`Valid Conventional Commit title: "${title}"`);
+          '
+
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
