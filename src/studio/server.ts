@@ -70,6 +70,11 @@ export async function loadStudioTemplate(): Promise<string> {
   }
 }
 
+const STUDIO_CSP =
+  "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+const STUDIO_URL_PATTERN = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/?$/;
+
 function writeJsonError(
   res: ServerResponse,
   statusCode: number,
@@ -79,6 +84,7 @@ function writeJsonError(
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
     ...extraHeaders,
   });
   res.end(JSON.stringify({ error: message }));
@@ -107,8 +113,17 @@ export async function startStudioServer(
     }
   };
 
+  let boundPort = 0;
+
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     resetIdleTimer();
+
+    // DNS-rebinding guard: a page on an attacker domain resolving to 127.0.0.1
+    // still sends its own Host header, so only the exact bound origin is served.
+    if (req.headers.host !== `${LOOPBACK_HOST}:${boundPort}`) {
+      writeJsonError(res, 403, "Forbidden");
+      return;
+    }
 
     if (req.method !== "GET") {
       writeJsonError(res, 405, "Method Not Allowed", { Allow: "GET" });
@@ -127,6 +142,8 @@ export async function startStudioServer(
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": STUDIO_CSP,
       });
       res.end(html);
       return;
@@ -136,6 +153,7 @@ export async function startStudioServer(
       res.writeHead(200, {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
       });
       res.end(reportJson);
       return;
@@ -210,6 +228,7 @@ export async function startStudioServer(
   }
 
   const { port } = address as AddressInfo;
+  boundPort = port;
   const url = `http://${LOOPBACK_HOST}:${port}`;
 
   resetIdleTimer();
@@ -228,21 +247,13 @@ export function openBrowser(url: string): void {
     );
   }
 
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
+  const match = STUDIO_URL_PATTERN.exec(url);
+  const port = match?.[1] !== undefined ? Number(match[1]) : NaN;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid studio URL: ${url}`);
   }
-
-  if (
-    parsed.protocol !== "http:" ||
-    parsed.hostname !== LOOPBACK_HOST ||
-    parsed.port.length === 0 ||
-    /[\r\n&|<>^"`]/.test(url)
-  ) {
-    throw new Error(`Invalid studio URL: ${url}`);
-  }
+  // Rebuild from the validated port so nothing else from the input reaches the shell.
+  const safeUrl = `http://${LOOPBACK_HOST}:${port}`;
 
   let command: string;
   let args: string[];
@@ -250,14 +261,14 @@ export function openBrowser(url: string): void {
 
   if (process.platform === "win32") {
     command = "cmd";
-    args = ["/c", "start", "", url];
+    args = ["/c", "start", "", safeUrl];
     windowsHide = true;
   } else if (process.platform === "darwin") {
     command = "open";
-    args = [url];
+    args = [safeUrl];
   } else {
     command = "xdg-open";
-    args = [url];
+    args = [safeUrl];
   }
 
   const child = spawn(command, args, {

@@ -1,3 +1,4 @@
+import { request } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { aggregateRecap } from "../../src/domain/aggregate.js";
 import type { RecapReport } from "../../src/domain/types.js";
@@ -59,6 +60,30 @@ function createSampleReport(): RecapReport {
         },
       },
     ],
+  });
+}
+
+function getWithHost(
+  port: number,
+  pathname: string,
+  host: string,
+): Promise<{ status: number; headers: Record<string, unknown>; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      { host: "127.0.0.1", port, path: pathname, method: "GET", headers: { Host: host } },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          body += chunk;
+        });
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, body }),
+        );
+      },
+    );
+    req.on("error", reject);
+    req.end();
   });
 }
 
@@ -145,6 +170,48 @@ describe("studio loopback server E2E", () => {
     expect(() => openBrowser("https://example.com")).toThrow(/127\.0\.0\.1/);
     expect(() => openBrowser("http://0.0.0.0:3000")).toThrow(/127\.0\.0\.1/);
     expect(() => openBrowser("http://127.0.0.1:3000 & calc")).toThrow(
+      /Invalid studio URL/,
+    );
+  });
+
+  it("rejects requests whose Host header is not the exact bound loopback origin", async () => {
+    const handle = await startStudioServer({
+      report: createSampleReport(),
+      templateHtml: "<!doctype html><title>host-test</title>",
+    });
+    handles.push(handle);
+
+    for (const pathname of ["/", "/api/recap.json"]) {
+      const rebound = await getWithHost(handle.port, pathname, `evil.example:${handle.port}`);
+      expect(rebound.status).toBe(403);
+      expect(JSON.parse(rebound.body)).toEqual({ error: "Forbidden" });
+
+      const localhostAlias = await getWithHost(handle.port, pathname, `localhost:${handle.port}`);
+      expect(localhostAlias.status).toBe(403);
+    }
+
+    const html = await getWithHost(handle.port, "/", `127.0.0.1:${handle.port}`);
+    expect(html.status).toBe(200);
+    expect(html.headers["x-content-type-options"]).toBe("nosniff");
+    expect(html.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+
+    const api = await getWithHost(handle.port, "/api/recap.json", `127.0.0.1:${handle.port}`);
+    expect(api.status).toBe(200);
+    expect(api.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("rejects studio URLs with paths, whitespace, or out-of-range ports in openBrowser", () => {
+    expect(() => openBrowser("http://127.0.0.1:3000/%COMSPEC%")).toThrow(
+      /Invalid studio URL/,
+    );
+    expect(() => openBrowser("http://127.0.0.1:3000/a b")).toThrow(
+      /Invalid studio URL/,
+    );
+    expect(() => openBrowser("http://127.0.0.1:3000/?q=1")).toThrow(
+      /Invalid studio URL/,
+    );
+    expect(() => openBrowser("http://127.0.0.1:0")).toThrow(/Invalid studio URL/);
+    expect(() => openBrowser("http://127.0.0.1:65536")).toThrow(
       /Invalid studio URL/,
     );
   });

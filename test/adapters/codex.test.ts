@@ -145,8 +145,8 @@ describe("codexAdapter", () => {
           sessionCount: 1,
           earliestDay: "2026-06-18",
           latestDay: "2026-06-18",
-          partial: false,
-          partialReason: null,
+          partial: true,
+          partialReason: "Skipped malformed transcript data",
         },
       ]);
       expect(result.warnings.some((w) => w.includes("malformed JSON"))).toBe(

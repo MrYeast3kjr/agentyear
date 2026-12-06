@@ -1,6 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { normalizeTokens } from "../domain/normalize.js";
 import { sumTokens, totalTokenCount } from "../domain/tokens.js";
 import type {
@@ -229,7 +228,46 @@ function applyToolPartData(
   }
 }
 
-function listTableColumns(db: DatabaseSync, tableName: string): Set<string> {
+interface SqliteStatement {
+  all(): unknown[];
+}
+
+interface SqliteDatabase {
+  prepare(sql: string): SqliteStatement;
+  close(): void;
+}
+
+type SqliteOpener = (dbPath: string) => SqliteDatabase;
+
+let sqliteOpenerPromise: Promise<SqliteOpener | null> | null = null;
+
+// Resolve a read-only SQLite opener lazily so the CLI still loads on runtimes
+// without `node:sqlite` (Bun ships `bun:sqlite` instead).
+function loadSqliteOpener(): Promise<SqliteOpener | null> {
+  sqliteOpenerPromise ??= (async (): Promise<SqliteOpener | null> => {
+    try {
+      const { DatabaseSync } = await import("node:sqlite");
+      return (dbPath) => new DatabaseSync(dbPath, { readOnly: true });
+    } catch {
+      // Fall through to Bun.
+    }
+    try {
+      const bunSqliteSpecifier = "bun:sqlite";
+      const mod = (await import(bunSqliteSpecifier)) as {
+        Database: new (
+          dbPath: string,
+          options: { readonly: boolean },
+        ) => SqliteDatabase;
+      };
+      return (dbPath) => new mod.Database(dbPath, { readonly: true });
+    } catch {
+      return null;
+    }
+  })();
+  return sqliteOpenerPromise;
+}
+
+function listTableColumns(db: SqliteDatabase, tableName: string): Set<string> {
   const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as ReadonlyArray<
     Record<string, unknown>
   >;
@@ -265,7 +303,7 @@ function parseJsonString(
 }
 
 function readSqliteSchema(
-  db: DatabaseSync,
+  db: SqliteDatabase,
   schema: {
     readonly label: string;
     readonly sessionTable: string;
@@ -388,15 +426,28 @@ function readSqliteSchema(
   return accumulators;
 }
 
-function scanSqliteDatabase(
+async function scanSqliteDatabase(
   dbPath: string,
   hostTimeZone: string,
   collected: Map<string, SessionAccumulator>,
   warnings: string[],
-): void {
-  let db: DatabaseSync | null = null;
+): Promise<void> {
+  const openSqlite = await loadSqliteOpener();
+  if (openSqlite === null) {
+    warnings.push(
+      `Skipping OpenCode SQLite database (${path.basename(dbPath)}): no SQLite driver available in this runtime.`,
+    );
+    return;
+  }
+
+  let db: SqliteDatabase | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readOnly: true });
+    db = openSqlite(dbPath);
+    try {
+      db.prepare("PRAGMA busy_timeout = 2000").all();
+    } catch {
+      // Best effort: older drivers may reject PRAGMA via prepare().
+    }
     const tableRows = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
       .all() as ReadonlyArray<Record<string, unknown>>;
@@ -638,7 +689,7 @@ export const opencodeAdapter: ProviderAdapter = {
       }
 
       if (rootStat.isFile()) {
-        scanSqliteDatabase(root, options.hostTimeZone, collected, warnings);
+        await scanSqliteDatabase(root, options.hostTimeZone, collected, warnings);
         continue;
       }
 
@@ -648,7 +699,7 @@ export const opencodeAdapter: ProviderAdapter = {
 
       const dbPath = path.join(root, "opencode.db");
       if (await pathExists(dbPath)) {
-        scanSqliteDatabase(dbPath, options.hostTimeZone, collected, warnings);
+        await scanSqliteDatabase(dbPath, options.hostTimeZone, collected, warnings);
       }
 
       const storageDir = path.join(root, "storage");

@@ -470,7 +470,12 @@ export const t3CacheAdapter: ProviderAdapter = {
       const hasSessions = sessionRecords.some((s) => s.provider === provider);
       const coveredSinceMs = providerCoveredSince.get(provider);
 
-      if (!hasSessions && coveredSinceMs === undefined) {
+      // A provider with no sessions only earns a coverage entry when the cache
+      // actually started covering it inside the requested window.
+      if (
+        !hasSessions &&
+        (coveredSinceMs === undefined || coveredSinceMs > options.untilUtcMs)
+      ) {
         continue;
       }
 
