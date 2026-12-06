@@ -1,0 +1,6 @@
+{"timestamp":"2025-12-10T14:00:00.000Z","type":"session_meta","payload":{"session_id":"codex-archived-2025","cwd":"/srv/repos/archived-project","timestamp":"2025-12-10T14:00:00.000Z"}}
+{"timestamp":"2025-12-10T14:00:05.000Z","type":"turn_context","payload":{"model":"gpt-5-codex"}}
+{broken json line
+{"timestamp":"2025-12-10T14:02:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Check lint."}]}}
+{"timestamp":"2025-12-10T14:04:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":3000,"cached_input_tokens":1000,"output_tokens":200,"reasoning_output_tokens":50},"last_token_usage":{"input_tokens":3000,"cached_input_tokens":1000,"output_tokens":200,"reasoning_output_tokens":50}}}}
+{"timestamp":"2025-12-10T14:05:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Lint clean."}}

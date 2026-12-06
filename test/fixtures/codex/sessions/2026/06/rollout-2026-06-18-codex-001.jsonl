@@ -1,0 +1,18 @@
+{"timestamp":"2026-06-18T21:00:00.000Z","type":"session_meta","payload":{"id":"codex-sess-001","cwd":"C:\\Users\\dev\\repos\\secret-codex-project","timestamp":"2026-06-18T21:00:00.000Z"}}
+{"timestamp":"2026-06-18T21:00:01.000Z","type":"turn_context","payload":{"model":"gpt-5.3-codex","cwd":"C:\\Users\\dev\\repos\\secret-codex-project"}}
+{"timestamp":"2026-06-18T21:00:02.000Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"System instructions"}]}}
+{"timestamp":"2026-06-18T21:00:05.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Run the test suite."}]}}
+{"timestamp":"2026-06-18T21:00:10.000Z","type":"response_item","payload":{"type":"function_call","call_id":"call_1","name":"exec_command","arguments":"{\"cmd\":\"npm test\"}"}}
+{"timestamp":"2026-06-18T21:00:12.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+{"timestamp":"2026-06-18T21:01:30.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10000,"cached_input_tokens":7500,"cache_write_input_tokens":200,"output_tokens":600,"reasoning_output_tokens":250},"last_token_usage":{"input_tokens":10000,"cached_input_tokens":7500,"cache_write_input_tokens":200,"output_tokens":600,"reasoning_output_tokens":250}}}}
+{"timestamp":"2026-06-18T21:01:31.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10000,"cached_input_tokens":7500,"cache_write_input_tokens":200,"output_tokens":600,"reasoning_output_tokens":250},"last_token_usage":{"input_tokens":10000,"cached_input_tokens":7500,"cache_write_input_tokens":200,"output_tokens":600,"reasoning_output_tokens":250}}}}
+{"timestamp":"2026-06-18T21:02:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Tests failed on line 42."}]}}
+{"timestamp":"2026-06-18T22:15:00.000Z","type":"turn_context","payload":{"model":"gpt-5-mini"}}
+{"timestamp":"2026-06-18T22:15:05.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Apply a minimal fix and re-run."}]}}
+{"timestamp":"2026-06-18T22:15:10.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_2","name":"apply_patch","input":"*** Begin Patch"}}
+{"timestamp":"2026-06-18T22:15:20.000Z","type":"response_item","payload":{"type":"function_call","call_id":"call_3","name":"exec_command","arguments":"{\"cmd\":\"npm test\"}"}}
+{"timestamp":"2026-06-18T22:17:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":14000,"cached_input_tokens":10500,"cache_write_input_tokens":200,"output_tokens":900,"reasoning_output_tokens":350}}}}
+{"timestamp":"2026-06-18T22:17:01.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":14000,"cached_input_tokens":10500,"cache_write_input_tokens":200,"output_tokens":900,"reasoning_output_tokens":350}}}}
+{"timestamp":"2026-06-18T22:18:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Fix applied."}}
+{"timestamp":"2026-06-18T22:20:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Great, summarize."}]}}
+{"timestamp":"2026-06-18T22:30:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"All green."}}

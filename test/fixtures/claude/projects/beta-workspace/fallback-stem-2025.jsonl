@@ -1,0 +1,3 @@
+{"type":"user","uuid":"u-old-1","cwd":"/Users/dev/repos/legacy-beta","timestamp":"2025-11-20T10:00:00.000Z","message":{"role":"user","content":"Summarize changelog."}}
+{not-valid-json-line
+{"type":"assistant","uuid":"a-old-1","cwd":"/Users/dev/repos/legacy-beta","timestamp":"2025-11-20T10:05:00.000Z","requestId":"req_old_1","message":{"id":"msg_old_1","role":"assistant","model":"claude-haiku-4-5","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":600,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":150}}}
