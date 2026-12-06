@@ -1,8 +1,19 @@
+export { antigravityAdapter } from "./adapters/antigravity.js";
+export { claudeAdapter } from "./adapters/claude.js";
+export { codexAdapter } from "./adapters/codex.js";
 export type {
   ProviderAdapter,
   ProviderScanOptions,
   ProviderScanResult,
 } from "./adapters/interface.js";
+export { opencodeAdapter } from "./adapters/opencode.js";
+export {
+  DEFAULT_ADAPTERS,
+  scanAllAdapters,
+  type ScanAllAdaptersOptions,
+  type ScanAllAdaptersResult,
+} from "./adapters/registry.js";
+export { t3CacheAdapter } from "./adapters/t3Cache.js";
 export {
   aggregateRecap,
   computeStreaks,

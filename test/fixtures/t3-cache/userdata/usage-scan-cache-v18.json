@@ -1,0 +1,62 @@
+{
+  "version": 18,
+  "models": [
+    "claude-sonnet-4-5-20250929",
+    "claude-haiku-4-5-20251001",
+    "gpt-5-codex",
+    "grok-4",
+    "pi-preview",
+    "claude-opus-4-5"
+  ],
+  "sessions": [
+    "claude-sess-001",
+    "codex-sess-001",
+    "grok-sess-001",
+    "pi-sess-001",
+    "opencode-sess-001",
+    "claude-sess-2025"
+  ],
+  "coveredSince": {
+    "claude\u0000C:\\Users\\example-user\\.claude\\projects": 1788566400000,
+    "codex\u0000C:\\Users\\example-user\\.codex\\sessions": 1767225600000,
+    "antigravity": 1790812800000,
+    "grok\u0000C:\\Users\\example-user\\.grok\\history": 1788566400000
+  },
+  "files": {
+    "C:\\Users\\example-user\\.claude\\projects\\secret-repo-do-not-leak\\claude-sess-001.jsonl": {
+      "p": "claude",
+      "r": [
+        [1789034400000, 0, 0, 2, 30380, 33947, 40, 0, "msg_01:req_01"],
+        [1789034405000, 0, 0, 2, 30380, 33947, 269, 0, "msg_01:req_01"],
+        [1789034402000, 0, 0, 2, 30380, 33947, 110, 0, "msg_01:req_01"],
+        [1789034500000, 1, 0, 15, 4000, 0, 120, 0, "msg_02:req_02"],
+        [1764979200000, 0, 5, 100, 200, 0, 50, 0, "msg_old:req_old"]
+      ]
+    },
+    "C:\\Users\\example-user\\.codex\\sessions\\2026\\09\\codex-sess-001.jsonl": {
+      "p": "codex",
+      "r": [
+        [1789120800000, 2, 1, 500, 12000, 0, 900, 350],
+        [1789121400000, 2, 1, 300, 8000, 0, 400, 100, ""]
+      ]
+    },
+    "C:\\Users\\example-user\\.local\\share\\opencode\\opencode.db": {
+      "p": "opencode",
+      "r": [
+        [1789207200000, 5, 4, 1200, 5000, 250, 600, 150, null, "extra-col"]
+      ]
+    },
+    "C:\\Users\\example-user\\.grok\\history\\grok-sess-001.json": {
+      "p": "grok",
+      "r": [
+        [1789207200000, 3, 2, 1000, 0, 0, 500, 0]
+      ]
+    },
+    "C:\\Users\\example-user\\.pi\\sessions\\pi-sess-001.jsonl": {
+      "p": "pi",
+      "r": [
+        [1789207200000, 4, 3, 1000, 0, 0, 500, 0]
+      ]
+    }
+  }
+}

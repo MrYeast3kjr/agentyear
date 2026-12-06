@@ -1,0 +1,20 @@
+{
+  "version": 9,
+  "models": [
+    "claude-sonnet-4-5-20250929"
+  ],
+  "sessions": [
+    "legacy-v9-should-not-be-loaded"
+  ],
+  "coveredSince": {
+    "claude\u0000C:\\Users\\example-user\\.claude\\projects": 1767225600000
+  },
+  "files": {
+    "C:\\Users\\example-user\\.claude\\projects\\legacy\\v9.jsonl": {
+      "p": "claude",
+      "r": [
+        [1789034400000, 0, 0, 9999, 0, 0, 9999, 0, "legacy-key"]
+      ]
+    }
+  }
+}
