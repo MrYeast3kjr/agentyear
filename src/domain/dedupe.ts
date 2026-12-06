@@ -90,9 +90,11 @@ export function shouldReplaceSession(
 }
 
 /**
- * Monotonic ledger-upsert predicate (ARCHITECTURE.md §5): replaces an archived
- * record only when the candidate has equal or higher effective precedence and
- * does not regress `endedAtUtc` or `totals.outputTokens`.
+ * Monotonic, idempotent ledger-upsert predicate (ARCHITECTURE.md §4 & §5):
+ * replaces an archived record only when the candidate has equal or higher
+ * effective precedence, does not regress `endedAtUtc`, `totals.outputTokens`,
+ * or `behavior`, and strictly improves at least one of end time, output tokens,
+ * behavioral richness, or source fidelity.
  */
 export function shouldUpsertLedgerSession(
   existing: TaggedSessionRecord,
@@ -112,36 +114,34 @@ export function shouldUpsertLedgerSession(
   const existingOutput = existing.record.totals.outputTokens;
   const candidateOutput = candidate.record.totals.outputTokens;
 
-  if (candidatePrecedence > existingPrecedence) {
-    // Higher-fidelity source (e.g. native over t3-cache) upgrades the archive,
-    // unless a native scan is strictly older or smaller than a native-backed archive.
-    if (
-      existing.origin === "ledger" &&
-      existing.record.source !== "t3-cache" &&
-      ((existingEndValid && candidateEndValid && candidateEndMs < existingEndMs) ||
-        candidateOutput < existingOutput)
-    ) {
-      return false;
-    }
-    return true;
+  const isOlderEnd =
+    (existingEndValid && !candidateEndValid) ||
+    (existingEndValid && candidateEndValid && candidateEndMs < existingEndMs);
+  if (isOlderEnd || candidateOutput < existingOutput) {
+    return false;
+  }
+
+  if (existing.record.behavior !== null && candidate.record.behavior === null) {
+    return false;
   }
 
   const isNewerEnd =
     existingEndValid && candidateEndValid
       ? candidateEndMs > existingEndMs
       : candidateEndValid && !existingEndValid;
-  const isOlderEnd =
-    existingEndValid && candidateEndValid && candidateEndMs < existingEndMs;
-
-  if (isOlderEnd || candidateOutput < existingOutput) {
-    return false;
-  }
 
   if (isNewerEnd || candidateOutput > existingOutput) {
     return true;
   }
 
-  return candidate.record.behavior !== null && existing.record.behavior === null;
+  if (candidate.record.behavior !== null && existing.record.behavior === null) {
+    return true;
+  }
+
+  return (
+    existing.record.source === "t3-cache" &&
+    candidate.record.source !== "t3-cache"
+  );
 }
 
 export function mergeSessionRecords(

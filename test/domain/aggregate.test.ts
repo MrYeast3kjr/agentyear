@@ -449,6 +449,38 @@ describe("aggregateRecap", () => {
 
     expect(staleReport.longestStreakDays).toBe(2);
     expect(staleReport.currentStreakDays).toBe(0);
+
+    const midStreak = computeStreaks(
+      [
+        "2026-05-01",
+        "2026-05-02",
+        "2026-05-03",
+        "2026-05-04",
+        "2026-05-05",
+        "2026-05-06",
+        "2026-05-07",
+        "2026-05-08",
+        "2026-05-09",
+        "2026-05-10",
+      ],
+      "2026-05-05",
+    );
+    expect(midStreak).toEqual({
+      longestStreakDays: 10,
+      currentStreakDays: 5,
+    });
+
+    const invalidAsOfReport = aggregateRecap({
+      year: 2026,
+      hostTimeZone: "UTC",
+      asOfLocalDay: "not-a-date",
+      sessions: [
+        makeSession({ sessionId: "dec30", localDay: "2026-12-30" }),
+        makeSession({ sessionId: "dec31", localDay: "2026-12-31" }),
+      ],
+    });
+    expect(invalidAsOfReport.longestStreakDays).toBe(2);
+    expect(invalidAsOfReport.currentStreakDays).toBe(0);
   });
 
   it("filters out sessions from other years", () => {

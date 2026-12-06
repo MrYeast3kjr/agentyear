@@ -107,13 +107,33 @@ export function computeStreaks(
   let currentStreakDays = currentRun;
   if (asOfLocalDay !== undefined) {
     const asOfMs = parseUtcDayMs(asOfLocalDay);
-    const lastDayMs = timestamps[timestamps.length - 1]!;
-    if (
-      asOfMs === null ||
-      asOfMs < lastDayMs ||
-      asOfMs - lastDayMs > MS_PER_DAY
-    ) {
+    if (asOfMs === null) {
       currentStreakDays = 0;
+    } else {
+      let anchorIndex = -1;
+      for (let i = timestamps.length - 1; i >= 0; i -= 1) {
+        if (timestamps[i]! <= asOfMs) {
+          anchorIndex = i;
+          break;
+        }
+      }
+
+      if (
+        anchorIndex === -1 ||
+        asOfMs - timestamps[anchorIndex]! > MS_PER_DAY
+      ) {
+        currentStreakDays = 0;
+      } else {
+        let anchoredRun = 1;
+        for (let i = anchorIndex; i > 0; i -= 1) {
+          if (timestamps[i]! - timestamps[i - 1]! === MS_PER_DAY) {
+            anchoredRun += 1;
+          } else {
+            break;
+          }
+        }
+        currentStreakDays = anchoredRun;
+      }
     }
   }
 
@@ -393,10 +413,14 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   const reportTotalTokens = totalTokenCount(totals);
   const sortedUniqueDays = Array.from(dayBuckets.keys()).sort(compareStrings);
   const yearEndDay = `${String(options.year).padStart(4, "0")}-12-31`;
+  const yearEndMs = parseUtcDayMs(yearEndDay);
   const derivedAsOfDay =
     options.asOfLocalDay ?? formatLocalDay(generatedAtUtc, options.hostTimeZone);
+  const derivedAsOfMs = parseUtcDayMs(derivedAsOfDay);
   const effectiveAsOfDay =
-    derivedAsOfDay > yearEndDay ? yearEndDay : derivedAsOfDay;
+    derivedAsOfMs !== null && yearEndMs !== null && derivedAsOfMs > yearEndMs
+      ? yearEndDay
+      : derivedAsOfDay;
   const { longestStreakDays, currentStreakDays } = computeStreaks(
     sortedUniqueDays,
     effectiveAsOfDay,

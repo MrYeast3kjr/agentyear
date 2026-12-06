@@ -449,6 +449,56 @@ describe("mergeSessionRecords", () => {
         { origin: "t3-cache", record: extendedNative },
       ),
     ).toBe(false);
+
+    // Idempotent: unchanged native re-scan must not rewrite an archived native record
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "native", record: { ...completeArchive } },
+      ),
+    ).toBe(false);
+
+    // Must not drop archived behavior or replace valid timestamp with invalid one
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "native", record: { ...completeArchive, behavior: null } },
+      ),
+    ).toBe(false);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        {
+          origin: "native",
+          record: {
+            ...completeArchive,
+            endedAtUtc: "not-a-date",
+            totals: makeTokens({ outputTokens: 1500 }),
+          },
+        },
+      ),
+    ).toBe(false);
+
+    // Must not regress a complete t3-cache archive, but should upgrade on equal/better native scan
+    const cachedArchive = makeSession({
+      sessionId: "s-cache-archive",
+      source: "t3-cache",
+      endedAtUtc: "2026-04-10T10:30:00.000Z",
+      totals: makeTokens({ outputTokens: 900 }),
+      behavior: null,
+    });
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: cachedArchive },
+        { origin: "native", record: truncatedNative },
+      ),
+    ).toBe(false);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: cachedArchive },
+        { origin: "native", record: completeArchive },
+      ),
+    ).toBe(true);
   });
 
   it("deduplicates duplicate records within the same batch using equal-origin tie-breakers", () => {
