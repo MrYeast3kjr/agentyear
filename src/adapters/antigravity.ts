@@ -271,9 +271,9 @@ async function parseSessionFiles(
     let content: string;
     try {
       content = await readFile(filePath, "utf8");
-    } catch (error) {
+    } catch {
       warnings.push(
-        `Failed to read Antigravity transcript (${sessionId}/${path.basename(filePath)}): ${formatError(error)}`,
+        `Failed to read Antigravity transcript (${sessionId}/${path.basename(filePath)}).`,
       );
       continue;
     }
@@ -288,9 +288,9 @@ async function parseSessionFiles(
       let parsed: unknown;
       try {
         parsed = JSON.parse(line);
-      } catch (error) {
+      } catch {
         warnings.push(
-          `Skipping corrupt JSONL line ${i + 1} in Antigravity session ${sessionId}: ${formatError(error)}`,
+          `Skipping corrupt JSONL line ${i + 1} in Antigravity session ${sessionId}.`,
         );
         continue;
       }

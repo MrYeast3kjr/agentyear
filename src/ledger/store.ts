@@ -400,8 +400,14 @@ export async function withFileLock<T>(
     try {
       const lockStat = await stat(lockPath);
       if (Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
-        await unlink(lockPath).catch(() => {});
-        retryNow = true;
+        const stalePath = `${lockPath}.stale-${process.pid}-${randomUUID()}`;
+        try {
+          await rename(lockPath, stalePath);
+          await unlink(stalePath).catch(() => {});
+          retryNow = true;
+        } catch {
+          // Another contender already renamed or removed the stale lock.
+        }
       }
     } catch (error) {
       if (errorCode(error) === "ENOENT") {
@@ -415,7 +421,16 @@ export async function withFileLock<T>(
       );
     }
     if (!retryNow) {
-      await sleep(delayMs + Math.random() * delayMs);
+      const remaining = deadline - Date.now();
+      const waitMs = Math.min(remaining, delayMs + Math.random() * delayMs);
+      if (waitMs > 0) {
+        await sleep(waitMs);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          "Timed out waiting for an agentyear lock; another agentyear process may be running.",
+        );
+      }
       delayMs = Math.min(delayMs * 2, 200);
     }
   }

@@ -257,6 +257,7 @@ export const t3CacheAdapter: ProviderAdapter = {
           warnings.push(
             `Ignoring malformed coveredSince in "${fileName}": expected object.`,
           );
+          skippedUnattributedData = true;
         } else {
           let invalidCoveredCount = 0;
           for (const [rawKey, rawTimestamp] of Object.entries(coveredSince)) {
@@ -268,6 +269,7 @@ export const t3CacheAdapter: ProviderAdapter = {
             }
             if (typeof rawTimestamp !== "number" || !Number.isFinite(rawTimestamp)) {
               invalidCoveredCount += 1;
+              providersWithSkippedRows.add(rawProvider);
               continue;
             }
             const existing = providerCoveredSince.get(rawProvider);
