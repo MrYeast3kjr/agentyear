@@ -1,0 +1,585 @@
+import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
+import type {
+  Archetype,
+  LongestSessionSummary,
+  ModelSummary,
+  NormalizedSessionRecord,
+  NormalizedTokens,
+  PeakDaySummary,
+  ProviderCoverage,
+  ProviderId,
+  ProviderSummary,
+  RecapReport,
+  SourceId,
+  ToolUsageSummary,
+} from "./types.js";
+
+const MS_PER_DAY = 86_400_000;
+const DEFAULT_TOP_TOOLS_LIMIT = 10;
+
+export interface AggregateRecapOptions {
+  readonly year: number;
+  readonly hostTimeZone: string;
+  readonly sessions: readonly NormalizedSessionRecord[];
+  readonly coverage?: readonly ProviderCoverage[];
+  readonly generatedAtUtc?: string;
+  readonly topToolsLimit?: number;
+}
+
+export interface StreakSummary {
+  readonly longestStreakDays: number;
+  readonly currentStreakDays: number;
+}
+
+export interface DeriveArchetypeInput {
+  readonly sessionCount: number;
+  readonly activeDays: number;
+  readonly longestStreakDays: number;
+  readonly totals: NormalizedTokens;
+  readonly providers: readonly ProviderSummary[];
+  readonly peakLocalHour: number | null;
+}
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function parseUtcDayMs(day: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const date = Number(match[3]);
+  const utcMs = Date.UTC(year, month - 1, date);
+  const verify = new Date(utcMs);
+
+  if (
+    verify.getUTCFullYear() !== year ||
+    verify.getUTCMonth() !== month - 1 ||
+    verify.getUTCDate() !== date
+  ) {
+    return null;
+  }
+
+  return utcMs;
+}
+
+export function computeStreaks(
+  sortedUniqueDays: readonly string[],
+): StreakSummary {
+  const timestamps: number[] = [];
+  const seen = new Set<number>();
+
+  for (const day of sortedUniqueDays) {
+    const utcMs = parseUtcDayMs(day);
+    if (utcMs !== null && !seen.has(utcMs)) {
+      seen.add(utcMs);
+      timestamps.push(utcMs);
+    }
+  }
+
+  if (timestamps.length === 0) {
+    return { longestStreakDays: 0, currentStreakDays: 0 };
+  }
+
+  timestamps.sort((a, b) => a - b);
+
+  let longestStreakDays = 1;
+  let currentRun = 1;
+
+  for (let i = 1; i < timestamps.length; i += 1) {
+    const prev = timestamps[i - 1]!;
+    const curr = timestamps[i]!;
+    if (curr - prev === MS_PER_DAY) {
+      currentRun += 1;
+    } else {
+      currentRun = 1;
+    }
+    if (currentRun > longestStreakDays) {
+      longestStreakDays = currentRun;
+    }
+  }
+
+  return {
+    longestStreakDays,
+    currentStreakDays: currentRun,
+  };
+}
+
+export function deriveArchetype(input: DeriveArchetypeInput): Archetype {
+  if (input.sessionCount === 0) {
+    return {
+      id: "empty-year",
+      title: "Quiet Year",
+      note: "No sessions recorded",
+    };
+  }
+
+  const totalInput =
+    input.totals.uncachedInputTokens +
+    input.totals.cachedInputTokens +
+    input.totals.cacheCreationTokens;
+
+  if (totalInput > 0) {
+    const hitRate = input.totals.cachedInputTokens / totalInput;
+    if (hitRate >= 0.85) {
+      return {
+        id: "cache-architect",
+        title: "Cache Architect",
+        note: `${(hitRate * 100).toFixed(1)}% cache hit rate`,
+      };
+    }
+  }
+
+  const majorProviders = input.providers.filter((p) => p.share >= 0.15).length;
+  if (majorProviders >= 3) {
+    return {
+      id: "multi-agent-conductor",
+      title: "Multi-Agent Conductor",
+      note: `${majorProviders} core providers`,
+    };
+  }
+
+  if (input.longestStreakDays >= 21) {
+    return {
+      id: "relentless-shipper",
+      title: "Relentless Shipper",
+      note: `${input.longestStreakDays}-day streak`,
+    };
+  }
+
+  if (
+    input.peakLocalHour !== null &&
+    (input.peakLocalHour >= 22 ||
+      (input.peakLocalHour >= 0 && input.peakLocalHour <= 3))
+  ) {
+    return {
+      id: "night-owl",
+      title: "Night Owl",
+      note: `Peak coding at ${String(input.peakLocalHour).padStart(2, "0")}:00`,
+    };
+  }
+
+  return {
+    id: "daily-builder",
+    title: "Daily Builder",
+    note: `${input.activeDays} active days`,
+  };
+}
+
+interface DayAccumulator {
+  totalTokens: number;
+  outputTokens: number;
+  sessionCount: number;
+}
+
+interface ModelAccumulator {
+  tokens: NormalizedTokens;
+  sessionCount: number;
+  providerTokens: Map<ProviderId, number>;
+}
+
+interface ProviderAccumulator {
+  tokens: NormalizedTokens;
+  sessionCount: number;
+  costUsd: number;
+  hasCost: boolean;
+  cacheSavingsUsd: number;
+  hasCacheSavings: boolean;
+  earliestDay: string | null;
+  latestDay: string | null;
+  sources: Set<SourceId>;
+}
+
+interface AdapterCoverageAccumulator {
+  sources: Set<SourceId>;
+  partial: boolean;
+  partialReasons: string[];
+}
+
+export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
+  const yearPrefix = `${options.year}-`;
+  const yearSessions = options.sessions.filter((session) =>
+    session.localDay.startsWith(yearPrefix),
+  );
+
+  let totals: NormalizedTokens = EMPTY_TOKENS;
+  let costSum = 0;
+  let hasCost = false;
+  let cacheSavingsSum = 0;
+  let hasCacheSavings = false;
+  let unpricedSessionCount = 0;
+
+  const monthlyTokens = new Array<number>(12).fill(0);
+  const monthlyOutputTokens = new Array<number>(12).fill(0);
+  const dayBuckets = new Map<string, DayAccumulator>();
+  const hourWeights = new Array<number>(24).fill(0);
+  let hasBehaviorHour = false;
+
+  let longestSession: LongestSessionSummary | null = null;
+  const toolTotals = new Map<string, number>();
+  const modelBuckets = new Map<string, ModelAccumulator>();
+  const providerBuckets = new Map<ProviderId, ProviderAccumulator>();
+
+  for (const session of yearSessions) {
+    const sessionTotalTokens = totalTokenCount(session.totals);
+    totals = sumTokens(totals, session.totals);
+
+    if (session.costUsd !== null) {
+      costSum += session.costUsd;
+      hasCost = true;
+    } else {
+      unpricedSessionCount += 1;
+    }
+
+    if (session.cacheSavingsUsd !== null) {
+      cacheSavingsSum += session.cacheSavingsUsd;
+      hasCacheSavings = true;
+    }
+
+    const monthIndex = Number(session.localDay.slice(5, 7)) - 1;
+    if (Number.isInteger(monthIndex) && monthIndex >= 0 && monthIndex < 12) {
+      monthlyTokens[monthIndex] =
+        (monthlyTokens[monthIndex] ?? 0) + sessionTotalTokens;
+      monthlyOutputTokens[monthIndex] =
+        (monthlyOutputTokens[monthIndex] ?? 0) + session.totals.outputTokens;
+    }
+
+    const existingDay = dayBuckets.get(session.localDay);
+    if (existingDay) {
+      existingDay.totalTokens += sessionTotalTokens;
+      existingDay.outputTokens += session.totals.outputTokens;
+      existingDay.sessionCount += 1;
+    } else {
+      dayBuckets.set(session.localDay, {
+        totalTokens: sessionTotalTokens,
+        outputTokens: session.totals.outputTokens,
+        sessionCount: 1,
+      });
+    }
+
+    if (session.behavior !== null) {
+      const hour = session.behavior.peakLocalHour;
+      if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
+        const weight = Math.max(1, session.behavior.messageCount);
+        hourWeights[hour] = (hourWeights[hour] ?? 0) + weight;
+        hasBehaviorHour = true;
+      }
+
+      const durationMs = session.behavior.durationMs;
+      if (durationMs !== null && durationMs > 0) {
+        const candidate: LongestSessionSummary = {
+          sessionId: session.sessionId,
+          provider: session.provider,
+          primaryModel: session.primaryModel,
+          localDay: session.localDay,
+          durationMs,
+          outputTokens: session.totals.outputTokens,
+        };
+
+        if (
+          longestSession === null ||
+          candidate.durationMs > longestSession.durationMs ||
+          (candidate.durationMs === longestSession.durationMs &&
+            (candidate.outputTokens > longestSession.outputTokens ||
+              (candidate.outputTokens === longestSession.outputTokens &&
+                candidate.sessionId < longestSession.sessionId)))
+        ) {
+          longestSession = candidate;
+        }
+      }
+
+      for (const [toolName, calls] of Object.entries(
+        session.behavior.toolCalls,
+      )) {
+        if (calls > 0) {
+          toolTotals.set(toolName, (toolTotals.get(toolName) ?? 0) + calls);
+        }
+      }
+    }
+
+    for (const [modelName, modelTokens] of Object.entries(session.models)) {
+      const modelTokenTotal = totalTokenCount(modelTokens);
+      let modelAcc = modelBuckets.get(modelName);
+      if (!modelAcc) {
+        modelAcc = {
+          tokens: EMPTY_TOKENS,
+          sessionCount: 0,
+          providerTokens: new Map<ProviderId, number>(),
+        };
+        modelBuckets.set(modelName, modelAcc);
+      }
+      modelAcc.tokens = sumTokens(modelAcc.tokens, modelTokens);
+      modelAcc.sessionCount += 1;
+      modelAcc.providerTokens.set(
+        session.provider,
+        (modelAcc.providerTokens.get(session.provider) ?? 0) + modelTokenTotal,
+      );
+    }
+
+    let providerAcc = providerBuckets.get(session.provider);
+    if (!providerAcc) {
+      providerAcc = {
+        tokens: EMPTY_TOKENS,
+        sessionCount: 0,
+        costUsd: 0,
+        hasCost: false,
+        cacheSavingsUsd: 0,
+        hasCacheSavings: false,
+        earliestDay: null,
+        latestDay: null,
+        sources: new Set<SourceId>(),
+      };
+      providerBuckets.set(session.provider, providerAcc);
+    }
+
+    providerAcc.tokens = sumTokens(providerAcc.tokens, session.totals);
+    providerAcc.sessionCount += 1;
+    providerAcc.sources.add(session.source);
+
+    if (session.costUsd !== null) {
+      providerAcc.costUsd += session.costUsd;
+      providerAcc.hasCost = true;
+    }
+    if (session.cacheSavingsUsd !== null) {
+      providerAcc.cacheSavingsUsd += session.cacheSavingsUsd;
+      providerAcc.hasCacheSavings = true;
+    }
+
+    if (
+      providerAcc.earliestDay === null ||
+      session.localDay < providerAcc.earliestDay
+    ) {
+      providerAcc.earliestDay = session.localDay;
+    }
+    if (
+      providerAcc.latestDay === null ||
+      session.localDay > providerAcc.latestDay
+    ) {
+      providerAcc.latestDay = session.localDay;
+    }
+  }
+
+  const reportTotalTokens = totalTokenCount(totals);
+  const sortedUniqueDays = Array.from(dayBuckets.keys()).sort(compareStrings);
+  const { longestStreakDays, currentStreakDays } =
+    computeStreaks(sortedUniqueDays);
+
+  const dateSpan = {
+    earliestDay: sortedUniqueDays[0] ?? null,
+    latestDay: sortedUniqueDays[sortedUniqueDays.length - 1] ?? null,
+  };
+
+  let peakMonthIndex: number | null = null;
+  if (yearSessions.length > 0 && reportTotalTokens > 0) {
+    let bestMonthTokens = 0;
+    for (let month = 0; month < 12; month += 1) {
+      const tokens = monthlyTokens[month] ?? 0;
+      if (tokens > bestMonthTokens) {
+        bestMonthTokens = tokens;
+        peakMonthIndex = month;
+      }
+    }
+  }
+
+  let peakDay: PeakDaySummary | null = null;
+  for (const [localDay, stats] of dayBuckets.entries()) {
+    const candidate: PeakDaySummary = {
+      localDay,
+      totalTokens: stats.totalTokens,
+      outputTokens: stats.outputTokens,
+      sessionCount: stats.sessionCount,
+    };
+
+    if (
+      peakDay === null ||
+      candidate.totalTokens > peakDay.totalTokens ||
+      (candidate.totalTokens === peakDay.totalTokens &&
+        (candidate.outputTokens > peakDay.outputTokens ||
+          (candidate.outputTokens === peakDay.outputTokens &&
+            candidate.localDay < peakDay.localDay)))
+    ) {
+      peakDay = candidate;
+    }
+  }
+
+  let peakLocalHour: number | null = null;
+  if (hasBehaviorHour) {
+    let bestWeight = -1;
+    for (let hour = 0; hour < 24; hour += 1) {
+      const weight = hourWeights[hour] ?? 0;
+      if (weight > bestWeight) {
+        bestWeight = weight;
+        peakLocalHour = hour;
+      }
+    }
+  }
+
+  const topToolsLimit = Math.max(
+    0,
+    options.topToolsLimit ?? DEFAULT_TOP_TOOLS_LIMIT,
+  );
+  const topTools: ToolUsageSummary[] = Array.from(toolTotals.entries())
+    .map(([name, calls]) => ({ name, calls }))
+    .sort((a, b) =>
+      b.calls !== a.calls ? b.calls - a.calls : compareStrings(a.name, b.name),
+    )
+    .slice(0, topToolsLimit);
+
+  const models: ModelSummary[] = Array.from(modelBuckets.entries())
+    .map(([model, acc]) => {
+      const modelTotalTokens = totalTokenCount(acc.tokens);
+      let primaryProvider: ProviderId | null = null;
+      let bestProviderTokens = -1;
+
+      for (const [provider, tokenSum] of acc.providerTokens.entries()) {
+        if (
+          primaryProvider === null ||
+          tokenSum > bestProviderTokens ||
+          (tokenSum === bestProviderTokens && provider < primaryProvider)
+        ) {
+          primaryProvider = provider;
+          bestProviderTokens = tokenSum;
+        }
+      }
+
+      return {
+        model,
+        primaryProvider: primaryProvider!,
+        tokens: acc.tokens,
+        totalTokens: modelTotalTokens,
+        share: reportTotalTokens > 0 ? modelTotalTokens / reportTotalTokens : 0,
+        sessionCount: acc.sessionCount,
+      };
+    })
+    .sort((a, b) =>
+      b.totalTokens !== a.totalTokens
+        ? b.totalTokens - a.totalTokens
+        : compareStrings(a.model, b.model),
+    );
+
+  const adapterCoverageByProvider = new Map<
+    ProviderId,
+    AdapterCoverageAccumulator
+  >();
+  for (const cov of options.coverage ?? []) {
+    let acc = adapterCoverageByProvider.get(cov.provider);
+    if (!acc) {
+      acc = {
+        sources: new Set<SourceId>(),
+        partial: false,
+        partialReasons: [],
+      };
+      adapterCoverageByProvider.set(cov.provider, acc);
+    }
+    for (const source of cov.sources) {
+      acc.sources.add(source);
+    }
+    if (cov.partial) {
+      acc.partial = true;
+    }
+    if (
+      cov.partialReason !== null &&
+      cov.partialReason.length > 0 &&
+      !acc.partialReasons.includes(cov.partialReason)
+    ) {
+      acc.partialReasons.push(cov.partialReason);
+    }
+  }
+
+  const providers: ProviderSummary[] = Array.from(providerBuckets.entries())
+    .map(([provider, acc]) => {
+      const providerTotalTokens = totalTokenCount(acc.tokens);
+      const adapterCov = adapterCoverageByProvider.get(provider);
+
+      const providerCoverage: ProviderCoverage = {
+        provider,
+        sources: Array.from(acc.sources).sort(compareStrings),
+        sessionCount: acc.sessionCount,
+        earliestDay: acc.earliestDay,
+        latestDay: acc.latestDay,
+        partial: adapterCov?.partial ?? false,
+        partialReason:
+          adapterCov && adapterCov.partialReasons.length > 0
+            ? adapterCov.partialReasons.join("; ")
+            : null,
+      };
+
+      return {
+        provider,
+        tokens: acc.tokens,
+        totalTokens: providerTotalTokens,
+        share:
+          reportTotalTokens > 0 ? providerTotalTokens / reportTotalTokens : 0,
+        sessionCount: acc.sessionCount,
+        costUsd: acc.hasCost ? acc.costUsd : null,
+        cacheSavingsUsd: acc.hasCacheSavings ? acc.cacheSavingsUsd : null,
+        coverage: providerCoverage,
+      };
+    })
+    .sort((a, b) =>
+      b.totalTokens !== a.totalTokens
+        ? b.totalTokens - a.totalTokens
+        : compareStrings(a.provider, b.provider),
+    );
+
+  const coverage: ProviderCoverage[] = providers.map((p) => p.coverage);
+  const extraCoverageProviders = Array.from(adapterCoverageByProvider.keys())
+    .filter((provider) => !providerBuckets.has(provider))
+    .sort(compareStrings);
+
+  for (const provider of extraCoverageProviders) {
+    const adapterCov = adapterCoverageByProvider.get(provider)!;
+    coverage.push({
+      provider,
+      sources: Array.from(adapterCov.sources).sort(compareStrings),
+      sessionCount: 0,
+      earliestDay: null,
+      latestDay: null,
+      partial: adapterCov.partial,
+      partialReason:
+        adapterCov.partialReasons.length > 0
+          ? adapterCov.partialReasons.join("; ")
+          : null,
+    });
+  }
+
+  const archetype = deriveArchetype({
+    sessionCount: yearSessions.length,
+    activeDays: sortedUniqueDays.length,
+    longestStreakDays,
+    totals,
+    providers,
+    peakLocalHour,
+  });
+
+  return {
+    year: options.year,
+    generatedAtUtc: options.generatedAtUtc ?? new Date().toISOString(),
+    hostTimeZone: options.hostTimeZone,
+    dateSpan,
+    totals,
+    totalTokens: reportTotalTokens,
+    costUsd: hasCost ? costSum : null,
+    cacheSavingsUsd: hasCacheSavings ? cacheSavingsSum : null,
+    unpricedSessionCount,
+    sessionCount: yearSessions.length,
+    activeDays: sortedUniqueDays.length,
+    longestStreakDays,
+    currentStreakDays,
+    monthlyTokens,
+    monthlyOutputTokens,
+    peakMonthIndex,
+    peakDay,
+    peakLocalHour,
+    longestSession,
+    topTools,
+    topModel: models[0] ?? null,
+    models,
+    providers,
+    coverage,
+    archetype,
+    hasPartialCoverage: coverage.some((entry) => entry.partial),
+  };
+}
