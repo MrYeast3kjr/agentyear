@@ -42,7 +42,9 @@ Before opening a PR, run:
 
 ```bash
 npm run typecheck
+npm run build
 npm test
+npm pack --dry-run
 ```
 
 Follow the testing and invariant rules in [AGENTS.md](./AGENTS.md).

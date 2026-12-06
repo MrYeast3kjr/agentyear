@@ -2,35 +2,68 @@
 
 Local-first year-in-review and retention ledger for AI coding agents. Zero accounts, zero cloud uploads, and honest coverage per provider.
 
-> Status: architecture and v0.1 spec locked. Implementation targeting December 2026.
+> Status: `v0.1.0` implemented. Runs on Node 22.13+ across Windows, macOS, and Linux with zero native compilation.
 
-## What it does
+## Usage
 
-- **`npx agentyear`** scans local coding agent history on your machine, prints a compact terminal summary, and opens an ephemeral local browser studio to customize and export a 1200x675 PNG recap card.
-- **`npx agentyear keep`** protects next year's history without a background daemon. It shows an explicit diff before raising native retention settings (`cleanupPeriodDays` in Claude Code, `usageHistoryRetentionDays` in T3 Code when installed) and optionally installs a reversible session-end hook (`--uninstall`) that updates an idempotent local per-session ledger.
+```bash
+npx agentyear                       # scan, print summary, open the local studio
+npx agentyear --year 2026           # recap a specific year (default: current year, previous year in January)
+npx agentyear --json                # print the RecapReport JSON and exit
+npx agentyear --no-open             # print the summary without starting the studio
+
+npx agentyear keep --dry-run        # show planned retention changes, touch nothing
+npx agentyear keep                  # raise retention settings (after confirmation) and snapshot the ledger
+npx agentyear keep --hook           # also install a reversible Claude Code Stop hook
+npx agentyear keep --uninstall      # revert settings and remove the hook, keep the ledger
+
+npx agentyear snapshot --quiet      # incremental ledger snapshot (what the hook runs)
+```
+
+Example terminal summary (synthetic data):
+
+```text
+agentyear 2026  2026-01-05..2026-12-04  Cache Architect (89.8% cache hit rate)
+
+Output tokens:  9.42M   Sessions: 1,412   Active days: 214
+Longest streak: 23 days (current: 6 days)   Top model: claude-sonnet-4-5 (41.2%)
+Total tokens:   691.33M (Input 48.21M · Cache Read 612.40M · Cache Write 21.30M · Output 9.42M)
+Est. API value: $1,284.37   Cache savings: $2,961.12   (4 unpriced)
+Peak hour: 22:00   Longest session: 4h 12m (claude/claude-opus-4-5)
+Top tools:      Bash (18,233), Read (14,902), Edit (9,877), Grep (4,410), apply_patch (3,105)
+
+Coverage
+  claude    54.8%  802 sessions   2026-01-05..2026-12-04
+  codex     29.7%  431 sessions   2026-02-11..2026-12-03
+  opencode  15.5%  179 sessions   2026-06-20..2026-11-28
+```
+
+The studio is an ephemeral loopback page for customizing and exporting a 1200x675 PNG recap card, with a one-click **Hide USD** toggle. Workspace paths are hashed before they reach the ledger, the JSON output, or the studio.
 
 ## Why another usage tool
 
 Existing CLIs such as `tokscale` and `ccusage` already cover broad multi-agent token tables and leaderboards. `agentyear` focuses on three gaps:
 
-1. **Honest coverage and metrics.** Total tokens inflated by 85%+ cache reads mislead across providers. `agentyear` leads with clean metrics (output tokens, sessions, active days, streaks, top models, and API-equivalent cost with a one-click **Hide USD** privacy toggle) and prints the real covered date span per provider on the card.
-2. **Behavioral stats from transcripts.** Raw session transcripts contain the details that make a recap memorable: peak coding hour, longest session, and top tool calls.
-3. **Retention for next year.** Claude Code deletes transcripts after 30 days by default. `agentyear keep` prevents silent history loss so next December reflects all 12 months.
+1. **Honest coverage and metrics.** Total tokens inflated by 85%+ cache reads mislead across providers. `agentyear` leads with output tokens, sessions, active days, streaks, top models, and API-equivalent cost, and prints the real covered date span per provider.
+2. **Behavioral stats from transcripts.** Peak coding hour, longest session, and top tool calls.
+3. **Retention for next year.** Claude Code deletes transcripts after 30 days by default. `agentyear keep` raises native retention (`cleanupPeriodDays` in Claude Code, `usageHistoryRetentionDays` in T3 Code) after showing an explicit diff, and archives sessions into an idempotent local ledger, without a background daemon.
 
-## Planned v0.1 providers
+## Providers
 
-Built on an extensible `ProviderAdapter` contract with fixed source precedence per provider to prevent double counting:
+| Provider | Default location | Override |
+| --- | --- | --- |
+| Claude Code | `~/.claude/projects` | `CLAUDE_CONFIG_DIR` |
+| Codex | `~/.codex/sessions`, `~/.codex/archived_sessions` | `CODEX_HOME` |
+| OpenCode | `~/.local/share/opencode`, `$XDG_DATA_HOME/opencode`, `%LOCALAPPDATA%\opencode`, `%APPDATA%\opencode`, `~/Library/Application Support/opencode` | `OPENCODE_DATA_DIR` |
+| Antigravity | `~/.gemini/antigravity/brain`, `~/.t3/userdata/providers/antigravity`, `%APPDATA%\antigravity` | `ANTIGRAVITY_DATA_DIR` |
+| T3 Code scan cache | `~/.t3/userdata/usage-scan-cache-v*.json` (fallback for pruned sessions) | `T3_HOME` |
 
-- Claude Code (`~/.claude/projects`)
-- Codex (`~/.codex/sessions`)
-- OpenCode (local SQLite and JSON history)
-- Antigravity (local conversation databases)
-- T3 Code scan cache (`~/.t3/userdata/usage-scan-cache-v*.json`, optional fallback to recover pruned Claude sessions)
+The ledger lives in `~/.agentyear` (override with `AGENTYEAR_HOME`).
 
 ## Documentation
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md) defines the domain model, `ProviderAdapter` contract, token normalization rules, idempotent session ledger, pricing versioning, and v0.1 build milestones.
-- [docs/prototype/card-reference.html](./docs/prototype/card-reference.html) is a throwaway visual reference for the 1200x675 export card.
+- [ARCHITECTURE.md](./ARCHITECTURE.md): domain model, `ProviderAdapter` contract, token normalization, session ledger, and pricing versioning.
+- [CONTRIBUTING.md](./CONTRIBUTING.md): branch, commit, and verification workflow.
 
 ## License
 

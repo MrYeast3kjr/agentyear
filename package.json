@@ -2,8 +2,32 @@
   "name": "agentyear",
   "version": "0.1.0",
   "description": "Local-first year-in-review and retention ledger for AI coding agents.",
-  "type": "module",
+  "keywords": [
+    "ai",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "opencode",
+    "antigravity",
+    "year-in-review",
+    "token-usage",
+    "cli",
+    "local-first"
+  ],
+  "homepage": "https://github.com/ValenFelizia/agentyear#readme",
+  "bugs": {
+    "url": "https://github.com/ValenFelizia/agentyear/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ValenFelizia/agentyear.git"
+  },
   "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
   "bin": {
     "agentyear": "./dist/cli.js"
   },
@@ -13,13 +37,14 @@
     "LICENSE"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
