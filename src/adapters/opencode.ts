@@ -296,8 +296,9 @@ function parseJsonString(
       return null;
     }
     return parsed;
-  } catch (error) {
-    warnings.push(`Skipping corrupt JSON in ${contextLabel}: ${formatError(error)}`);
+  } catch {
+    // JSON.parse messages can quote raw file content, so never forward them.
+    warnings.push(`Skipping corrupt JSON in ${contextLabel}.`);
     return null;
   }
 }
@@ -769,6 +770,9 @@ export const opencodeAdapter: ProviderAdapter = {
           provider: "opencode",
           source: "opencode",
           sessions,
+          ...(warnings.length > 0
+            ? { partial: true, partialReason: "Skipped unreadable OpenCode data" }
+            : {}),
         }),
       ],
       warnings,

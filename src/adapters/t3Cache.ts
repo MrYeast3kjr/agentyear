@@ -207,29 +207,35 @@ export const t3CacheAdapter: ProviderAdapter = {
     const cacheFiles = await resolveCacheFiles(options.roots);
     const byProvider = new Map<ProviderId, Map<string, SessionAccumulator>>();
     const providerCoveredSince = new Map<ProviderId, number>();
+    // Skipped data marks coverage partial: per provider when the row's provider
+    // is known, otherwise for every provider the scan reports.
+    const providersWithSkippedRows = new Set<ProviderId>();
+    let skippedUnattributedData = false;
 
     for (const filePath of cacheFiles) {
       const fileName = path.basename(filePath);
       let rawText: string;
       try {
         rawText = await readFile(filePath, "utf8");
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        warnings.push(`Failed to read T3 cache file "${fileName}": ${message}`);
+      } catch {
+        warnings.push(`Failed to read T3 cache file "${fileName}".`);
+        skippedUnattributedData = true;
         continue;
       }
 
       let parsed: unknown;
       try {
         parsed = JSON.parse(rawText);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        warnings.push(`Failed to parse T3 cache file "${fileName}": ${message}`);
+      } catch {
+        // JSON.parse messages can quote raw file content, so never forward them.
+        warnings.push(`Skipped corrupt T3 cache JSON file "${fileName}".`);
+        skippedUnattributedData = true;
         continue;
       }
 
       if (!isRecord(parsed)) {
         warnings.push(`Invalid T3 cache root in "${fileName}": expected JSON object.`);
+        skippedUnattributedData = true;
         continue;
       }
 
@@ -241,6 +247,7 @@ export const t3CacheAdapter: ProviderAdapter = {
         warnings.push(
           `Invalid T3 cache schema in "${fileName}": expected models[], sessions[], and files{}.`,
         );
+        skippedUnattributedData = true;
         continue;
       }
 
@@ -290,6 +297,7 @@ export const t3CacheAdapter: ProviderAdapter = {
         }
 
         const provider = entry.p;
+        const invalidRowsBeforeEntry = invalidRowCount;
         for (const row of entry.r) {
           if (!Array.isArray(row) || row.length < 8) {
             invalidRowCount += 1;
@@ -375,9 +383,13 @@ export const t3CacheAdapter: ProviderAdapter = {
             accumulator.unkeyedRows.push(parsedRow);
           }
         }
+        if (invalidRowCount > invalidRowsBeforeEntry) {
+          providersWithSkippedRows.add(provider);
+        }
       }
 
       if (invalidEntryCount > 0) {
+        skippedUnattributedData = true;
         warnings.push(
           `Skipped ${invalidEntryCount} malformed cache file entry/entries in "${fileName}".`,
         );
@@ -479,14 +491,20 @@ export const t3CacheAdapter: ProviderAdapter = {
         continue;
       }
 
-      const isPartial =
-        coveredSinceMs !== undefined && coveredSinceMs > options.sinceUtcMs;
-      const partialReason = isPartial
-        ? `T3 cache coverage starts ${formatLocalDay(
+      const partialReasons: string[] = [];
+      if (coveredSinceMs !== undefined && coveredSinceMs > options.sinceUtcMs) {
+        partialReasons.push(
+          `T3 cache coverage starts ${formatLocalDay(
             new Date(coveredSinceMs),
             options.hostTimeZone,
-          )}`
-        : null;
+          )}`,
+        );
+      }
+      if (skippedUnattributedData || providersWithSkippedRows.has(provider)) {
+        partialReasons.push("Skipped malformed T3 cache data");
+      }
+      const isPartial = partialReasons.length > 0;
+      const partialReason = isPartial ? partialReasons.join("; ") : null;
 
       coverage.push(
         deriveProviderCoverage({

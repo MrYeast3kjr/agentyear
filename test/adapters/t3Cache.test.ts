@@ -244,7 +244,9 @@ describe("t3CacheAdapter.scan", () => {
     expect(corruptResult.sessions).toEqual([]);
     expect(corruptResult.coverage).toEqual([]);
     expect(corruptResult.warnings).toHaveLength(1);
-    expect(corruptResult.warnings[0]).toContain("usage-scan-cache-v20.json");
+    expect(corruptResult.warnings).toEqual([
+      'Skipped corrupt T3 cache JSON file "usage-scan-cache-v20.json".',
+    ]);
 
     // Partial corruption inside an otherwise valid JSON cache
     const partialDir = await makeTempDir("agentyear-t3-partial-");
@@ -282,6 +284,13 @@ describe("t3CacheAdapter.scan", () => {
     expect(partialResult.sessions).toHaveLength(1);
     expect(partialResult.sessions[0]?.sessionId).toBe("valid-sess");
     expect(partialResult.warnings).toHaveLength(2);
+    expect(partialResult.coverage).toEqual([
+      expect.objectContaining({
+        provider: "claude",
+        partial: true,
+        partialReason: "Skipped malformed T3 cache data",
+      }),
+    ]);
     expect(JSON.stringify(partialResult)).not.toContain("private-name");
   });
 

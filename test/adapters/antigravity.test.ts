@@ -176,4 +176,35 @@ describe("antigravityAdapter", () => {
     expect(JSON.stringify(result)).not.toContain("secret-repo-do-not-leak");
     expect(result.coverage[0]?.partial).toBe(false);
   });
+
+  it("hashes session ids for non-UUID directories under brain/ so repo names never leak", async () => {
+    const root = await makeTempDir("agentyear-ag-brain-");
+    const brainDir = path.join(root, "brain");
+    const sessionDir = path.join(brainDir, "private-repo");
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      path.join(sessionDir, "transcript.jsonl"),
+      `${JSON.stringify({
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-03-01T10:00:00.000Z",
+        model: "gemini-4-neon-high",
+        input_tokens: 100,
+        output_tokens: 50,
+      })}
+`,
+      "utf8",
+    );
+
+    const result = await antigravityAdapter.scan({
+      roots: [brainDir],
+      sinceUtcMs: Date.UTC(2026, 0, 1),
+      untilUtcMs: Date.UTC(2026, 11, 31, 23, 59, 59),
+      hostId: "host-test-01",
+      hostTimeZone: "UTC",
+    });
+
+    expect(result.sessions).toHaveLength(1);
+    expect(result.sessions[0]?.sessionId).toMatch(/^ag-[0-9a-f]{16}$/);
+    expect(JSON.stringify(result)).not.toContain("private-repo");
+  });
 });

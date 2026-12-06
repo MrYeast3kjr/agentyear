@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +20,7 @@ import {
   readLedgerSessions,
   resolveAgentyearHome,
   upsertLedgerSessions,
+  withFileLock,
 } from "../../src/ledger/store.js";
 
 const UUID_PATTERN =
@@ -486,5 +495,46 @@ describe("getOrCreateHostId under concurrency", () => {
     expect(
       (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim(),
     ).toBe(ids[0]);
+  });
+
+  it("replaces an empty host-id left by a crash with a fresh UUID", async () => {
+    const agentyearHome = path.join(await createTempDir(), ".agentyear");
+    await mkdir(agentyearHome, { recursive: true });
+    await writeFile(path.join(agentyearHome, "host-id"), "", "utf8");
+
+    const hostId = await getOrCreateHostId(agentyearHome);
+    expect(hostId).toMatch(UUID_PATTERN);
+    expect(
+      (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim(),
+    ).toBe(hostId);
+    expect(await getOrCreateHostId(agentyearHome)).toBe(hostId);
+    expect(await readdir(agentyearHome)).toEqual(["host-id"]);
+  });
+});
+
+describe("withFileLock", () => {
+  it("does not delete a lock that another holder took over while we held it", async () => {
+    const lockPath = path.join(await createTempDir(), "2026-06.jsonl.lock");
+    await withFileLock(lockPath, async () => {
+      // Simulate a peer that broke our lock as stale and now owns it.
+      await writeFile(lockPath, "999:peer-token", "utf8");
+    });
+    expect(await readFile(lockPath, "utf8")).toBe("999:peer-token");
+  });
+
+  it("breaks a stale lock, then removes only its own lock on release", async () => {
+    const lockPath = path.join(await createTempDir(), "2026-06.jsonl.lock");
+    await writeFile(lockPath, "1:dead-holder", "utf8");
+    const longAgo = new Date(Date.now() - 60_000);
+    await utimes(lockPath, longAgo, longAgo);
+
+    const result = await withFileLock(lockPath, async () => {
+      const token = await readFile(lockPath, "utf8");
+      expect(token).not.toBe("1:dead-holder");
+      expect(token.startsWith(`${process.pid}:`)).toBe(true);
+      return "done";
+    });
+    expect(result).toBe("done");
+    expect(await readdir(path.dirname(lockPath))).toEqual([]);
   });
 });

@@ -90,6 +90,9 @@ function normalizeRootKey(targetPath: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+const SESSION_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Only `brain/<uuid>/` yields a trusted, opaque session id. Any other layout
 // falls back to a hash of the session directory so raw directory names (which
 // may be repo names) never reach the ledger or studio payload.
@@ -100,13 +103,7 @@ function deriveSessionId(filePath: string): string {
   for (let i = segments.length - 2; i >= 0; i -= 1) {
     if (segments[i] === "brain") {
       const next = segments[i + 1];
-      if (
-        next !== undefined &&
-        next !== ".system_generated" &&
-        next !== "logs" &&
-        next !== "chunks" &&
-        !next.endsWith(".jsonl")
-      ) {
+      if (next !== undefined && SESSION_UUID_PATTERN.test(next)) {
         return next;
       }
     }

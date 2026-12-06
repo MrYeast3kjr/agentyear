@@ -278,7 +278,11 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
     expect(claudeAfterFirst.hooks.SessionEnd).toEqual([
       {
         hooks: [
-          { type: "command", command: "npx --yes agentyear snapshot --quiet" },
+          {
+            type: "command",
+            command: "npx --yes agentyear snapshot --quiet",
+            timeout: 60,
+          },
         ],
       },
     ]);
@@ -505,23 +509,20 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
     });
   });
 
-  it("removes a legacy Stop hook from earlier builds alongside the SessionEnd hook on uninstall", async () => {
+  it("keeps a user-created agentyear Stop hook when keep installed the SessionEnd hook", async () => {
     const root = await createTempDir();
     const homeDir = path.join(root, "home");
     const claudeDir = path.join(root, "claude");
     const agentyearHome = path.join(root, "agentyear-home");
     await mkdir(claudeDir, { recursive: true });
 
-    const userStop = { hooks: [{ type: "command", command: "echo keep-me" }] };
+    const userStop = {
+      hooks: [{ type: "command", command: "agentyear snapshot --quiet" }],
+    };
     const claudeSettingsPath = path.join(claudeDir, "settings.json");
     await writeFile(
       claudeSettingsPath,
-      JSON.stringify({
-        cleanupPeriodDays: 400,
-        hooks: {
-          Stop: [userStop, { hooks: [{ type: "command", command: "agentyear snapshot --quiet" }] }],
-        },
-      }),
+      JSON.stringify({ cleanupPeriodDays: 400, hooks: { Stop: [userStop] } }),
       "utf8",
     );
     const env: NodeJS.ProcessEnv = {
@@ -531,12 +532,62 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
 
     await runKeep({ env, homeDir, hostTimeZone: "UTC", installHook: true, adapters: [] });
     const installed = JSON.parse(await readFile(claudeSettingsPath, "utf8"));
-    expect(installed.hooks.SessionEnd).toHaveLength(1);
+    expect(installed.hooks.SessionEnd).toEqual([
+      { hooks: [{ type: "command", command: AGENTYEAR_HOOK_COMMAND, timeout: 60 }] },
+    ]);
+    const config = JSON.parse(
+      await readFile(path.join(agentyearHome, "config.json"), "utf8"),
+    ) as KeepConfig;
+    expect(config.claudeHookEvent).toBe("SessionEnd");
 
     const uninstall = await runKeepUninstall({ env, homeDir });
     expect(uninstall.hookRemoved).toBe(true);
     expect(JSON.parse(await readFile(claudeSettingsPath, "utf8"))).toEqual({
       cleanupPeriodDays: 400,
+      hooks: { Stop: [userStop] },
+    });
+  });
+
+  it("removes both SessionEnd and legacy Stop hooks for configs from earlier builds", async () => {
+    const root = await createTempDir();
+    const homeDir = path.join(root, "home");
+    const claudeDir = path.join(root, "claude");
+    const agentyearHome = path.join(root, "agentyear-home");
+    await mkdir(claudeDir, { recursive: true });
+    await mkdir(agentyearHome, { recursive: true });
+
+    const userStop = { hooks: [{ type: "command", command: "echo keep-me" }] };
+    const agentyearHook = {
+      hooks: [{ type: "command", command: "agentyear snapshot --quiet" }],
+    };
+    const claudeSettingsPath = path.join(claudeDir, "settings.json");
+    await writeFile(
+      claudeSettingsPath,
+      JSON.stringify({
+        hooks: { Stop: [userStop, agentyearHook], SessionEnd: [agentyearHook] },
+      }),
+      "utf8",
+    );
+    // Legacy config.json: no claudeHookEvent recorded.
+    await writeFile(
+      path.join(agentyearHome, "config.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        updatedAtUtc: "2026-01-01T00:00:00.000Z",
+        settingsBackups: [],
+        claudeHookInstalled: true,
+        claudeSettingsPath,
+      }),
+      "utf8",
+    );
+    const env: NodeJS.ProcessEnv = {
+      CLAUDE_CONFIG_DIR: claudeDir,
+      AGENTYEAR_HOME: agentyearHome,
+    };
+
+    const uninstall = await runKeepUninstall({ env, homeDir });
+    expect(uninstall.hookRemoved).toBe(true);
+    expect(JSON.parse(await readFile(claudeSettingsPath, "utf8"))).toEqual({
       hooks: { Stop: [userStop] },
     });
   });

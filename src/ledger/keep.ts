@@ -20,9 +20,12 @@ import {
 
 export const AGENTYEAR_HOOK_COMMAND = "npx --yes agentyear snapshot --quiet";
 /** Fires once per Claude Code session (Stop fires on every assistant turn). */
-const CLAUDE_HOOK_EVENT = "SessionEnd";
+type ClaudeHookEvent = "SessionEnd" | "Stop";
+const CLAUDE_HOOK_EVENT: ClaudeHookEvent = "SessionEnd";
 /** Event used by pre-release builds; still cleaned up on --uninstall. */
-const LEGACY_CLAUDE_HOOK_EVENT = "Stop";
+const LEGACY_CLAUDE_HOOK_EVENT: ClaudeHookEvent = "Stop";
+/** Claude Code kills hooks without an explicit timeout after 1.5s on SessionEnd. */
+const CLAUDE_HOOK_TIMEOUT_SECONDS = 60;
 const AGENTYEAR_HOOK_COMMAND_PATTERN =
   /^(?:npx\s+(?:--yes|-y)\s+)?agentyear\s+snapshot\s+--quiet$/;
 
@@ -44,6 +47,8 @@ export interface KeepConfig {
   readonly updatedAtUtc: string;
   readonly settingsBackups: readonly SettingBackup[];
   readonly claudeHookInstalled: boolean;
+  /** Event keep installed its hook under; absent in configs from older builds. */
+  readonly claudeHookEvent?: ClaudeHookEvent | undefined;
   readonly claudeSettingsPath: string | null;
 }
 
@@ -214,6 +219,7 @@ function makeAgentyearHookEntry(): Record<string, unknown> {
       {
         type: "command",
         command: AGENTYEAR_HOOK_COMMAND,
+        timeout: CLAUDE_HOOK_TIMEOUT_SECONDS,
       },
     ],
   };
@@ -260,6 +266,10 @@ function isSettingBackup(value: unknown): value is SettingBackup {
     typeof value["hadKey"] === "boolean" &&
     typeof value["fileExisted"] === "boolean"
   );
+}
+
+function isClaudeHookEvent(value: unknown): value is ClaudeHookEvent {
+  return value === CLAUDE_HOOK_EVENT || value === LEGACY_CLAUDE_HOOK_EVENT;
 }
 
 async function readKeepConfig(
@@ -312,6 +322,9 @@ async function readKeepConfig(
     updatedAtUtc: parsed["updatedAtUtc"],
     settingsBackups,
     claudeHookInstalled: parsed["claudeHookInstalled"],
+    claudeHookEvent: isClaudeHookEvent(parsed["claudeHookEvent"])
+      ? parsed["claudeHookEvent"]
+      : undefined,
     claudeSettingsPath: parsed["claudeSettingsPath"],
   };
 }
@@ -512,6 +525,7 @@ export async function runKeep(options: KeepOptions): Promise<KeepResult> {
     }
 
     let claudeHookInstalled = existingConfig?.claudeHookInstalled ?? false;
+    let claudeHookEvent = existingConfig?.claudeHookEvent;
     let claudeSettingsPath = existingConfig?.claudeSettingsPath ?? null;
 
     const changesByFile = new Map<string, PlannedFileChange[]>();
@@ -530,6 +544,7 @@ export async function runKeep(options: KeepOptions): Promise<KeepResult> {
         updatedAtUtc: now.toISOString(),
         settingsBackups: Array.from(backupsByKey.values()),
         claudeHookInstalled,
+        claudeHookEvent,
         claudeSettingsPath,
       });
     };
@@ -577,6 +592,7 @@ export async function runKeep(options: KeepOptions): Promise<KeepResult> {
           if (!hasAgentyearHook(hookList)) {
             hookList.push(makeAgentyearHookEntry());
             claudeHookInstalled = true;
+            claudeHookEvent = CLAUDE_HOOK_EVENT;
             claudeSettingsPath = filePath;
           }
           hooksObj[CLAUDE_HOOK_EVENT] = hookList;
@@ -649,6 +665,12 @@ export async function runKeepUninstall(
   }
   // Only remove a hook keep itself installed; a user-added one stays.
   const removeHook = existingConfig?.claudeHookInstalled === true;
+  // Only touch the event keep recorded, so a user's own Stop hook survives.
+  // Configs from older builds lack the record and fall back to both events.
+  const hookEvents: readonly ClaudeHookEvent[] =
+    existingConfig?.claudeHookEvent !== undefined
+      ? [existingConfig.claudeHookEvent]
+      : [CLAUDE_HOOK_EVENT, LEGACY_CLAUDE_HOOK_EVENT];
   const resolvedClaudeSettingsPath = path.resolve(claudeSettingsPath);
   if (removeHook) {
     if (!filesToInspect.has(resolvedClaudeSettingsPath)) {
@@ -666,7 +688,7 @@ export async function runKeepUninstall(
     let fileDirty = false;
 
     if (removeHook && resolvedPath === resolvedClaudeSettingsPath) {
-      for (const event of [CLAUDE_HOOK_EVENT, LEGACY_CLAUDE_HOOK_EVENT]) {
+      for (const event of hookEvents) {
         const rawHooks = doc["hooks"];
         if (!isRecord(rawHooks) || !Array.isArray(rawHooks[event])) {
           continue;

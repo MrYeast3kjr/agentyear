@@ -479,6 +479,10 @@ describe("opencodeAdapter", () => {
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toMatch(/Failed to read OpenCode SQLite database/i);
     expect(result.coverage[0]?.sessionCount).toBe(0);
+    expect(result.coverage[0]?.partial).toBe(true);
+    expect(result.coverage[0]?.partialReason).toBe(
+      "Skipped unreadable OpenCode data",
+    );
   });
 
   it("detects OPENCODE_DATA_DIR override and default platform roots", async () => {

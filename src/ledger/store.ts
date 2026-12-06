@@ -359,21 +359,32 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Cross-process advisory lock: exclusive-create `lockPath`, retry with jittered
- * backoff, and break locks whose holder died more than LOCK_STALE_MS ago.
+ * Cross-process advisory lock: exclusive-create `lockPath` holding a unique
+ * owner token, retry with jittered backoff until the deadline, and break locks
+ * whose holder died more than LOCK_STALE_MS ago. Release only unlinks the
+ * lockfile while it still holds our token, so a holder whose lock was broken
+ * never deletes the lock a newer holder now owns.
  */
-async function withFileLock<T>(
+export async function withFileLock<T>(
   lockPath: string,
   fn: () => Promise<T>,
 ): Promise<T> {
+  const lockToken = `${process.pid}:${randomUUID()}`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let delayMs = 10;
   for (;;) {
+    let acquired = false;
     try {
       const handle = await open(lockPath, "wx");
-      await handle.writeFile(`${process.pid}\n`, "utf8").catch(() => {});
+      try {
+        await handle.writeFile(lockToken, "utf8");
+      } catch (error) {
+        await handle.close().catch(() => {});
+        await unlink(lockPath).catch(() => {});
+        throw error;
+      }
       await handle.close();
-      break;
+      acquired = true;
     } catch (error) {
       const code = errorCode(error);
       // Windows reports EPERM while another process is deleting the lockfile.
@@ -381,32 +392,41 @@ async function withFileLock<T>(
         throw error;
       }
     }
+    if (acquired) {
+      break;
+    }
 
+    let retryNow = false;
     try {
       const lockStat = await stat(lockPath);
       if (Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
         await unlink(lockPath).catch(() => {});
-        continue;
+        retryNow = true;
       }
     } catch (error) {
       if (errorCode(error) === "ENOENT") {
-        continue;
+        retryNow = true;
       }
     }
 
     if (Date.now() >= deadline) {
       throw new Error(
-        "Timed out waiting for the ledger lock; another agentyear process may be running.",
+        "Timed out waiting for an agentyear lock; another agentyear process may be running.",
       );
     }
-    await sleep(delayMs + Math.random() * delayMs);
-    delayMs = Math.min(delayMs * 2, 200);
+    if (!retryNow) {
+      await sleep(delayMs + Math.random() * delayMs);
+      delayMs = Math.min(delayMs * 2, 200);
+    }
   }
 
   try {
     return await fn();
   } finally {
-    await unlink(lockPath).catch(() => {});
+    const current = await readFile(lockPath, "utf8").catch(() => null);
+    if (current === lockToken) {
+      await unlink(lockPath).catch(() => {});
+    }
   }
 }
 
@@ -421,41 +441,38 @@ export function resolveAgentyearHome(
   return path.join(homeDir, ".agentyear");
 }
 
+async function readHostId(hostIdPath: string): Promise<string | null> {
+  try {
+    const existing = (await readFile(hostIdPath, "utf8")).trim();
+    return existing.length > 0 ? existing : null;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") {
+      return null;
+    }
+    throw error;
+  }
+}
+
 export async function getOrCreateHostId(agentyearHome: string): Promise<string> {
   const hostIdPath = path.join(agentyearHome, "host-id");
-
-  try {
-    const existing = (await readFile(hostIdPath, "utf8")).trim();
-    if (existing.length > 0) {
-      return existing;
-    }
-  } catch (error) {
-    if (errorCode(error) !== "ENOENT") {
-      throw error;
-    }
+  const existing = await readHostId(hostIdPath);
+  if (existing !== null) {
+    return existing;
   }
 
-  const hostId = randomUUID();
   await mkdir(agentyearHome, { recursive: true });
-  try {
-    await writeFile(hostIdPath, `${hostId}\n`, { encoding: "utf8", flag: "wx" });
+  return withFileLock(`${hostIdPath}.lock`, async () => {
+    // Another process may have published the id while we waited for the lock.
+    const published = await readHostId(hostIdPath);
+    if (published !== null) {
+      return published;
+    }
+    // Missing or empty (left by a crash): publish a fresh id atomically.
+    const hostId = randomUUID();
+    await atomicWriteFile(hostIdPath, `${hostId}
+`);
     return hostId;
-  } catch (error) {
-    if (errorCode(error) !== "EEXIST") {
-      throw error;
-    }
-  }
-
-  // Another process won the race and its id is authoritative. It may still be
-  // mid-write, so poll briefly until the content lands.
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    const existing = (await readFile(hostIdPath, "utf8")).trim();
-    if (existing.length > 0) {
-      return existing;
-    }
-    await sleep(10);
-  }
-  throw new Error("host-id file exists but is empty.");
+  });
 }
 
 export async function readLedgerSessions(

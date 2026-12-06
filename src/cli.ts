@@ -400,6 +400,9 @@ export async function runCli(
       now,
     });
     const snap = result.snapshot;
+    if (snap && snap.warnings.length > 0) {
+      writeWarnings(snap.warnings, homeDir, stderr);
+    }
     stdout(
       `Applied ${result.appliedChanges.length} settings change(s). ` +
         `Ledger snapshot: +${snap?.upsertResult.added ?? 0} added, ` +
