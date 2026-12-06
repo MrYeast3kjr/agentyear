@@ -71,3 +71,20 @@ export {
   type ResolvedModelRate,
   type SessionCostResult,
 } from "./pricing/pricing.js";
+export {
+  parseCliArgs,
+  runCli,
+  type CliIo,
+  type ParsedCliArgs,
+} from "./cli.js";
+export {
+  loadStudioTemplate,
+  openBrowser,
+  startStudioServer,
+  type StudioServerHandle,
+  type StudioServerOptions,
+} from "./studio/server.js";
+export {
+  renderTerminalSummary,
+  type RenderTerminalOptions,
+} from "./terminal/render.js";
