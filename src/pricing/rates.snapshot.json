@@ -50,6 +50,12 @@
       "cacheCreationPerMillion": 1.25,
       "outputPerMillion": 5
     },
+    "claude-fable-5-2": {
+      "inputPerMillion": 3,
+      "cachedInputPerMillion": 0.3,
+      "cacheCreationPerMillion": 3.75,
+      "outputPerMillion": 15
+    },
     "gpt-4.1": {
       "inputPerMillion": 2,
       "cachedInputPerMillion": 0.5,
@@ -92,17 +98,65 @@
       "cacheCreationPerMillion": 0,
       "outputPerMillion": 14
     },
+    "gpt-5.6-luna": {
+      "inputPerMillion": 2,
+      "cachedInputPerMillion": 0.2,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 12
+    },
+    "gpt-5.6-sol": {
+      "inputPerMillion": 2.5,
+      "cachedInputPerMillion": 0.25,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 15
+    },
+    "gpt-5.6-terra": {
+      "inputPerMillion": 5,
+      "cachedInputPerMillion": 0.5,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 25
+    },
     "gpt-6-luna": {
       "inputPerMillion": 2.5,
       "cachedInputPerMillion": 0.25,
       "cacheCreationPerMillion": 0,
       "outputPerMillion": 15
     },
+    "gpt-6-sol": {
+      "inputPerMillion": 3,
+      "cachedInputPerMillion": 0.3,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 18
+    },
+    "gpt-6-astra": {
+      "inputPerMillion": 10,
+      "cachedInputPerMillion": 1,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 40
+    },
+    "gpt-6.1-sol": {
+      "inputPerMillion": 3,
+      "cachedInputPerMillion": 0.3,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 18
+    },
+    "gpt-6.1-terra": {
+      "inputPerMillion": 6,
+      "cachedInputPerMillion": 0.6,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 30
+    },
     "gpt-6.2-sol": {
       "inputPerMillion": 3,
       "cachedInputPerMillion": 0.3,
       "cacheCreationPerMillion": 0,
       "outputPerMillion": 18
+    },
+    "gpt-6.2-astra": {
+      "inputPerMillion": 10,
+      "cachedInputPerMillion": 1,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 40
     },
     "o3": {
       "inputPerMillion": 2,
@@ -152,6 +206,18 @@
       "cacheCreationPerMillion": 0,
       "outputPerMillion": 3
     },
+    "gemini-4-hydrogen": {
+      "inputPerMillion": 2,
+      "cachedInputPerMillion": 0.2,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 12
+    },
+    "gemini-4-carbon": {
+      "inputPerMillion": 1.25,
+      "cachedInputPerMillion": 0.125,
+      "cacheCreationPerMillion": 0,
+      "outputPerMillion": 10
+    },
     "deepseek-chat": {
       "inputPerMillion": 0.28,
       "cachedInputPerMillion": 0.028,
@@ -193,6 +259,8 @@
     "codex-5.2": "gpt-5.2-codex",
     "codex-5.3": "gpt-5.3-codex",
     "deepseek-v3": "deepseek-chat",
-    "deepseek-r1": "deepseek-reasoner"
+    "deepseek-r1": "deepseek-reasoner",
+    "deepseek-v4-1-flash-1017": "deepseek-v4.1-flash",
+    "deepseek-v4-flash-free": "deepseek-v4.1-flash"
   }
 }
