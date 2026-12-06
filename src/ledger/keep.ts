@@ -1,0 +1,784 @@
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { ProviderAdapter } from "../adapters/interface.js";
+import { DEFAULT_ADAPTERS } from "../adapters/registry.js";
+import {
+  sessionDedupeKey,
+  shouldReplaceSession,
+  type TaggedSessionRecord,
+} from "../domain/dedupe.js";
+import type { RecordOrigin } from "../domain/types.js";
+import {
+  atomicWriteFile,
+  getOrCreateHostId,
+  resolveAgentyearHome,
+  upsertLedgerSessions,
+  type IncomingLedgerRecord,
+  type UpsertLedgerResult,
+} from "./store.js";
+
+export const AGENTYEAR_HOOK_COMMAND = "agentyear snapshot --quiet";
+
+const CLAUDE_TARGET_CLEANUP_DAYS = 365;
+const T3_TARGET_RETENTION = "unlimited";
+
+export interface SettingBackup {
+  readonly filePath: string;
+  readonly key: string;
+  readonly hadKey: boolean;
+  readonly previousValue?: unknown;
+  readonly fileExisted: boolean;
+}
+
+export interface KeepConfig {
+  readonly schemaVersion: 1;
+  readonly updatedAtUtc: string;
+  readonly settingsBackups: readonly SettingBackup[];
+  readonly claudeHookInstalled: boolean;
+  readonly claudeSettingsPath: string | null;
+}
+
+export interface PlannedFileChange {
+  readonly target: "claude-settings" | "t3-settings" | "claude-hook";
+  readonly filePath: string;
+  readonly description: string;
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
+export interface PlanKeepOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDir: string;
+  readonly installHook?: boolean | undefined;
+}
+
+export interface SnapshotOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDir: string;
+  readonly hostTimeZone: string;
+  readonly year?: number | undefined;
+  readonly now?: Date | undefined;
+  readonly adapters?: readonly ProviderAdapter[] | undefined;
+}
+
+export interface SnapshotResult {
+  readonly hostId: string;
+  readonly agentyearHome: string;
+  readonly scannedCount: number;
+  readonly upsertResult: UpsertLedgerResult;
+  readonly warnings: readonly string[];
+}
+
+export interface KeepOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDir: string;
+  readonly hostTimeZone: string;
+  readonly dryRun?: boolean | undefined;
+  readonly installHook?: boolean | undefined;
+  readonly applySettings?: boolean | undefined;
+  readonly now?: Date | undefined;
+  readonly adapters?: readonly ProviderAdapter[] | undefined;
+}
+
+export interface KeepResult {
+  readonly dryRun: boolean;
+  readonly plannedChanges: readonly PlannedFileChange[];
+  readonly appliedChanges: readonly PlannedFileChange[];
+  readonly snapshot: SnapshotResult | null;
+}
+
+export interface UninstallOptions {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDir: string;
+  readonly dryRun?: boolean | undefined;
+  readonly now?: Date | undefined;
+}
+
+export interface UninstallResult {
+  readonly dryRun: boolean;
+  readonly revertedChanges: readonly PlannedFileChange[];
+  readonly hookRemoved: boolean;
+  readonly ledgerPreserved: boolean;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await stat(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveClaudeSettingsPath(
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+): string {
+  const override = env["CLAUDE_CONFIG_DIR"]?.trim();
+  if (override && override.length > 0) {
+    return path.join(override, "settings.json");
+  }
+  return path.join(homeDir, ".claude", "settings.json");
+}
+
+function resolveT3UserdataDir(
+  env: NodeJS.ProcessEnv,
+  homeDir: string,
+): string {
+  const override = env["T3_HOME"]?.trim();
+  if (override && override.length > 0) {
+    return path.join(override, "userdata");
+  }
+  return path.join(homeDir, ".t3", "userdata");
+}
+
+async function readJsonObject(
+  filePath: string,
+): Promise<{ readonly exists: boolean; readonly data: Record<string, unknown> }> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (error) {
+    const isNotFound =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT";
+    if (isNotFound) {
+      return { exists: false, data: {} };
+    }
+    throw error;
+  }
+
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { exists: true, data: {} };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Invalid JSON in settings file "${filePath}": ${message}`);
+  }
+
+  if (!isRecord(parsed)) {
+    throw new Error(
+      `Expected a JSON object in settings file "${filePath}".`,
+    );
+  }
+
+  return { exists: true, data: { ...parsed } };
+}
+
+function isAgentyearCommandHook(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    item["type"] === "command" &&
+    item["command"] === AGENTYEAR_HOOK_COMMAND
+  );
+}
+
+function hasAgentyearStopHook(stopEntries: readonly unknown[]): boolean {
+  for (const entry of stopEntries) {
+    if (isAgentyearCommandHook(entry)) {
+      return true;
+    }
+    if (isRecord(entry) && Array.isArray(entry["hooks"])) {
+      if (entry["hooks"].some((hook) => isAgentyearCommandHook(hook))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function makeAgentyearStopHookEntry(): Record<string, unknown> {
+  return {
+    hooks: [
+      {
+        type: "command",
+        command: AGENTYEAR_HOOK_COMMAND,
+      },
+    ],
+  };
+}
+
+function removeAgentyearStopHook(stopEntries: readonly unknown[]): {
+  readonly removed: boolean;
+  readonly remaining: unknown[];
+} {
+  let removed = false;
+  const remaining: unknown[] = [];
+
+  for (const entry of stopEntries) {
+    if (isAgentyearCommandHook(entry)) {
+      removed = true;
+      continue;
+    }
+
+    if (isRecord(entry) && Array.isArray(entry["hooks"])) {
+      const innerHooks = entry["hooks"];
+      const filteredInner = innerHooks.filter(
+        (hook) => !isAgentyearCommandHook(hook),
+      );
+      if (filteredInner.length !== innerHooks.length) {
+        removed = true;
+        if (filteredInner.length > 0) {
+          remaining.push({ ...entry, hooks: filteredInner });
+        }
+        continue;
+      }
+    }
+
+    remaining.push(entry);
+  }
+
+  return { removed, remaining };
+}
+
+function isSettingBackup(value: unknown): value is SettingBackup {
+  return (
+    isRecord(value) &&
+    typeof value["filePath"] === "string" &&
+    typeof value["key"] === "string" &&
+    typeof value["hadKey"] === "boolean" &&
+    typeof value["fileExisted"] === "boolean"
+  );
+}
+
+async function readKeepConfig(
+  agentyearHome: string,
+): Promise<KeepConfig | null> {
+  const configPath = path.join(agentyearHome, "config.json");
+  let raw: string;
+  try {
+    raw = await readFile(configPath, "utf8");
+  } catch (error) {
+    const isNotFound =
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ENOENT";
+    if (isNotFound) {
+      return null;
+    }
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (
+    !isRecord(parsed) ||
+    parsed["schemaVersion"] !== 1 ||
+    typeof parsed["updatedAtUtc"] !== "string" ||
+    !Array.isArray(parsed["settingsBackups"]) ||
+    typeof parsed["claudeHookInstalled"] !== "boolean" ||
+    (parsed["claudeSettingsPath"] !== null &&
+      typeof parsed["claudeSettingsPath"] !== "string")
+  ) {
+    return null;
+  }
+
+  const settingsBackups: SettingBackup[] = [];
+  for (const entry of parsed["settingsBackups"]) {
+    if (isSettingBackup(entry)) {
+      settingsBackups.push(entry);
+    }
+  }
+
+  return {
+    schemaVersion: 1,
+    updatedAtUtc: parsed["updatedAtUtc"],
+    settingsBackups,
+    claudeHookInstalled: parsed["claudeHookInstalled"],
+    claudeSettingsPath: parsed["claudeSettingsPath"],
+  };
+}
+
+async function writeKeepConfig(
+  agentyearHome: string,
+  config: KeepConfig,
+): Promise<void> {
+  const configPath = path.join(agentyearHome, "config.json");
+  await atomicWriteFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+function backupKey(filePath: string, key: string): string {
+  return `${path.resolve(filePath)}\0${key}`;
+}
+
+export async function planKeepChanges(
+  options: PlanKeepOptions,
+): Promise<readonly PlannedFileChange[]> {
+  const planned: PlannedFileChange[] = [];
+
+  const claudeSettingsPath = resolveClaudeSettingsPath(
+    options.env,
+    options.homeDir,
+  );
+  const claudeSettings = await readJsonObject(claudeSettingsPath);
+
+  const existingCleanup = claudeSettings.data["cleanupPeriodDays"];
+  const hasSufficientCleanup =
+    typeof existingCleanup === "number" &&
+    Number.isFinite(existingCleanup) &&
+    existingCleanup >= CLAUDE_TARGET_CLEANUP_DAYS;
+
+  if (!hasSufficientCleanup) {
+    planned.push({
+      target: "claude-settings",
+      filePath: claudeSettingsPath,
+      description: `Set Claude Code cleanupPeriodDays to ${CLAUDE_TARGET_CLEANUP_DAYS}`,
+      before: existingCleanup,
+      after: CLAUDE_TARGET_CLEANUP_DAYS,
+    });
+  }
+
+  if (options.installHook === true) {
+    const existingHooks = claudeSettings.data["hooks"];
+    if (existingHooks !== undefined && !isRecord(existingHooks)) {
+      throw new Error(
+        `Expected "hooks" to be an object in "${claudeSettingsPath}".`,
+      );
+    }
+    const existingStop =
+      existingHooks !== undefined ? existingHooks["Stop"] : undefined;
+    if (existingStop !== undefined && !Array.isArray(existingStop)) {
+      throw new Error(
+        `Expected "hooks.Stop" to be an array in "${claudeSettingsPath}".`,
+      );
+    }
+
+    const currentStopList = existingStop ?? [];
+    if (!hasAgentyearStopHook(currentStopList)) {
+      const nextStopList = [...currentStopList, makeAgentyearStopHookEntry()];
+      planned.push({
+        target: "claude-hook",
+        filePath: claudeSettingsPath,
+        description: `Install Claude Code Stop hook "${AGENTYEAR_HOOK_COMMAND}"`,
+        before: existingStop,
+        after: nextStopList,
+      });
+    }
+  }
+
+  const t3UserdataDir = resolveT3UserdataDir(options.env, options.homeDir);
+  const t3SettingsPath = path.join(t3UserdataDir, "settings.json");
+  const t3Present =
+    (await pathExists(t3UserdataDir)) || (await pathExists(t3SettingsPath));
+
+  if (t3Present) {
+    const t3Settings = await readJsonObject(t3SettingsPath);
+    const existingRetention = t3Settings.data["usageHistoryRetentionDays"];
+    if (existingRetention !== T3_TARGET_RETENTION) {
+      planned.push({
+        target: "t3-settings",
+        filePath: t3SettingsPath,
+        description: `Set T3 Code usageHistoryRetentionDays to "${T3_TARGET_RETENTION}"`,
+        before: existingRetention,
+        after: T3_TARGET_RETENTION,
+      });
+    }
+  }
+
+  return planned;
+}
+
+export async function runSnapshot(
+  options: SnapshotOptions,
+): Promise<SnapshotResult> {
+  const agentyearHome = resolveAgentyearHome(options.env, options.homeDir);
+  const hostId = await getOrCreateHostId(agentyearHome);
+  const now = options.now ?? new Date();
+
+  let sinceUtcMs: number;
+  let untilUtcMs: number;
+  if (options.year !== undefined) {
+    sinceUtcMs = Date.UTC(options.year - 1, 11, 30);
+    untilUtcMs = Date.UTC(options.year + 1, 0, 2);
+  } else {
+    const currentYear = now.getUTCFullYear();
+    sinceUtcMs = Date.UTC(currentYear - 1, 0, 1);
+    untilUtcMs = Date.UTC(currentYear + 1, 0, 2);
+  }
+
+  const adapters = options.adapters ?? DEFAULT_ADAPTERS;
+  const warnings: string[] = [];
+
+  const scanResults = await Promise.all(
+    adapters.map(async (adapter) => {
+      const roots = await adapter.detectRoots(options.env, options.homeDir);
+      if (roots.length === 0) {
+        return { adapter, result: null };
+      }
+      const result = await adapter.scan({
+        roots,
+        sinceUtcMs,
+        untilUtcMs,
+        hostId,
+        hostTimeZone: options.hostTimeZone,
+      });
+      return { adapter, result };
+    }),
+  );
+
+  const mergedIncoming = new Map<string, TaggedSessionRecord>();
+  const yearPrefix =
+    options.year !== undefined ? `${options.year}-` : undefined;
+
+  for (const { adapter, result } of scanResults) {
+    if (result === null) {
+      continue;
+    }
+    warnings.push(...result.warnings);
+    const origin: RecordOrigin =
+      adapter.id === "t3-cache" ? "t3-cache" : "native";
+
+    for (const record of result.sessions) {
+      if (yearPrefix !== undefined && !record.localDay.startsWith(yearPrefix)) {
+        continue;
+      }
+      const key = sessionDedupeKey(record);
+      const candidate: TaggedSessionRecord = { origin, record };
+      const existing = mergedIncoming.get(key);
+      if (existing === undefined || shouldReplaceSession(existing, candidate)) {
+        mergedIncoming.set(key, candidate);
+      }
+    }
+  }
+
+  const incoming: IncomingLedgerRecord[] = Array.from(mergedIncoming.values());
+  const upsertResult = await upsertLedgerSessions(agentyearHome, incoming);
+
+  return {
+    hostId,
+    agentyearHome,
+    scannedCount: incoming.length,
+    upsertResult,
+    warnings,
+  };
+}
+
+export async function runKeep(options: KeepOptions): Promise<KeepResult> {
+  const plannedChanges = await planKeepChanges({
+    env: options.env,
+    homeDir: options.homeDir,
+    installHook: options.installHook,
+  });
+
+  if (options.dryRun === true) {
+    return {
+      dryRun: true,
+      plannedChanges,
+      appliedChanges: [],
+      snapshot: null,
+    };
+  }
+
+  const agentyearHome = resolveAgentyearHome(options.env, options.homeDir);
+  const now = options.now ?? new Date();
+  const appliedChanges: PlannedFileChange[] = [];
+
+  if (options.applySettings !== false) {
+    const existingConfig = await readKeepConfig(agentyearHome);
+    const backupsByKey = new Map<string, SettingBackup>();
+    if (existingConfig !== null) {
+      for (const backup of existingConfig.settingsBackups) {
+        const key = backupKey(backup.filePath, backup.key);
+        if (!backupsByKey.has(key)) {
+          backupsByKey.set(key, backup);
+        }
+      }
+    }
+
+    let claudeHookInstalled = existingConfig?.claudeHookInstalled ?? false;
+    let claudeSettingsPath = existingConfig?.claudeSettingsPath ?? null;
+
+    const changesByFile = new Map<string, PlannedFileChange[]>();
+    for (const change of plannedChanges) {
+      const list = changesByFile.get(change.filePath);
+      if (list === undefined) {
+        changesByFile.set(change.filePath, [change]);
+      } else {
+        list.push(change);
+      }
+    }
+
+    for (const [filePath, fileChanges] of changesByFile.entries()) {
+      const loaded = await readJsonObject(filePath);
+      const doc = loaded.data;
+
+      for (const change of fileChanges) {
+        if (change.target === "claude-settings") {
+          const bKey = backupKey(filePath, "cleanupPeriodDays");
+          if (!backupsByKey.has(bKey)) {
+            const hadKey = Object.prototype.hasOwnProperty.call(
+              doc,
+              "cleanupPeriodDays",
+            );
+            backupsByKey.set(
+              bKey,
+              hadKey
+                ? {
+                    filePath,
+                    key: "cleanupPeriodDays",
+                    hadKey: true,
+                    previousValue: doc["cleanupPeriodDays"],
+                    fileExisted: loaded.exists,
+                  }
+                : {
+                    filePath,
+                    key: "cleanupPeriodDays",
+                    hadKey: false,
+                    fileExisted: loaded.exists,
+                  },
+            );
+          }
+          doc["cleanupPeriodDays"] = CLAUDE_TARGET_CLEANUP_DAYS;
+          appliedChanges.push(change);
+        } else if (change.target === "t3-settings") {
+          const bKey = backupKey(filePath, "usageHistoryRetentionDays");
+          if (!backupsByKey.has(bKey)) {
+            const hadKey = Object.prototype.hasOwnProperty.call(
+              doc,
+              "usageHistoryRetentionDays",
+            );
+            backupsByKey.set(
+              bKey,
+              hadKey
+                ? {
+                    filePath,
+                    key: "usageHistoryRetentionDays",
+                    hadKey: true,
+                    previousValue: doc["usageHistoryRetentionDays"],
+                    fileExisted: loaded.exists,
+                  }
+                : {
+                    filePath,
+                    key: "usageHistoryRetentionDays",
+                    hadKey: false,
+                    fileExisted: loaded.exists,
+                  },
+            );
+          }
+          doc["usageHistoryRetentionDays"] = T3_TARGET_RETENTION;
+          appliedChanges.push(change);
+        } else if (change.target === "claude-hook") {
+          const rawHooks = doc["hooks"];
+          if (rawHooks !== undefined && !isRecord(rawHooks)) {
+            throw new Error(
+              `Expected "hooks" to be an object in "${filePath}".`,
+            );
+          }
+          const hooksObj: Record<string, unknown> =
+            rawHooks !== undefined ? { ...rawHooks } : {};
+          const rawStop = hooksObj["Stop"];
+          if (rawStop !== undefined && !Array.isArray(rawStop)) {
+            throw new Error(
+              `Expected "hooks.Stop" to be an array in "${filePath}".`,
+            );
+          }
+          const stopList: unknown[] = rawStop !== undefined ? [...rawStop] : [];
+          if (!hasAgentyearStopHook(stopList)) {
+            stopList.push(makeAgentyearStopHookEntry());
+          }
+          hooksObj["Stop"] = stopList;
+          doc["hooks"] = hooksObj;
+          claudeHookInstalled = true;
+          claudeSettingsPath = filePath;
+          appliedChanges.push(change);
+        }
+      }
+
+      await atomicWriteFile(filePath, `${JSON.stringify(doc, null, 2)}\n`);
+    }
+
+    if (appliedChanges.length > 0 || existingConfig === null) {
+      const nextConfig: KeepConfig = {
+        schemaVersion: 1,
+        updatedAtUtc: now.toISOString(),
+        settingsBackups: Array.from(backupsByKey.values()),
+        claudeHookInstalled,
+        claudeSettingsPath,
+      };
+      await writeKeepConfig(agentyearHome, nextConfig);
+    }
+  }
+
+  const snapshot = await runSnapshot({
+    env: options.env,
+    homeDir: options.homeDir,
+    hostTimeZone: options.hostTimeZone,
+    now,
+    adapters: options.adapters,
+  });
+
+  return {
+    dryRun: false,
+    plannedChanges,
+    appliedChanges,
+    snapshot,
+  };
+}
+
+export async function runKeepUninstall(
+  options: UninstallOptions,
+): Promise<UninstallResult> {
+  const dryRun = options.dryRun === true;
+  const now = options.now ?? new Date();
+  const agentyearHome = resolveAgentyearHome(options.env, options.homeDir);
+  const existingConfig = await readKeepConfig(agentyearHome);
+
+  const revertedChanges: PlannedFileChange[] = [];
+  let hookRemoved = false;
+
+  const claudeSettingsPath =
+    existingConfig?.claudeSettingsPath ??
+    resolveClaudeSettingsPath(options.env, options.homeDir);
+
+  const backupsByFile = new Map<string, SettingBackup[]>();
+  if (existingConfig !== null) {
+    for (const backup of existingConfig.settingsBackups) {
+      const resolved = path.resolve(backup.filePath);
+      const list = backupsByFile.get(resolved);
+      if (list === undefined) {
+        backupsByFile.set(resolved, [backup]);
+      } else {
+        list.push(backup);
+      }
+    }
+  }
+
+  const filesToInspect = new Map<string, string>();
+  for (const [resolved, list] of backupsByFile.entries()) {
+    const first = list[0];
+    if (first !== undefined) {
+      filesToInspect.set(resolved, first.filePath);
+    }
+  }
+  const resolvedClaudeSettingsPath = path.resolve(claudeSettingsPath);
+  if (
+    existingConfig?.claudeHookInstalled === true ||
+    (await pathExists(claudeSettingsPath))
+  ) {
+    if (!filesToInspect.has(resolvedClaudeSettingsPath)) {
+      filesToInspect.set(resolvedClaudeSettingsPath, claudeSettingsPath);
+    }
+  }
+
+  for (const [resolvedPath, filePath] of filesToInspect.entries()) {
+    if (!(await pathExists(filePath))) {
+      continue;
+    }
+
+    const loaded = await readJsonObject(filePath);
+    const doc = loaded.data;
+    let fileDirty = false;
+
+    if (resolvedPath === resolvedClaudeSettingsPath) {
+      const rawHooks = doc["hooks"];
+      if (isRecord(rawHooks) && Array.isArray(rawHooks["Stop"])) {
+        const beforeStop = rawHooks["Stop"];
+        const { removed, remaining } = removeAgentyearStopHook(beforeStop);
+        if (removed) {
+          hookRemoved = true;
+          fileDirty = true;
+          const nextHooks: Record<string, unknown> = { ...rawHooks };
+          if (remaining.length === 0) {
+            delete nextHooks["Stop"];
+          } else {
+            nextHooks["Stop"] = remaining;
+          }
+
+          if (Object.keys(nextHooks).length === 0) {
+            delete doc["hooks"];
+          } else {
+            doc["hooks"] = nextHooks;
+          }
+
+          revertedChanges.push({
+            target: "claude-hook",
+            filePath,
+            description: `Remove Claude Code Stop hook "${AGENTYEAR_HOOK_COMMAND}"`,
+            before: beforeStop,
+            after: remaining.length > 0 ? remaining : undefined,
+          });
+        }
+      }
+    }
+
+    const fileBackups = backupsByFile.get(resolvedPath) ?? [];
+    for (const backup of fileBackups) {
+      const currentHasKey = Object.prototype.hasOwnProperty.call(
+        doc,
+        backup.key,
+      );
+      const currentValue = currentHasKey ? doc[backup.key] : undefined;
+      const target: PlannedFileChange["target"] =
+        backup.key === "usageHistoryRetentionDays"
+          ? "t3-settings"
+          : "claude-settings";
+
+      if (backup.hadKey) {
+        if (
+          !currentHasKey ||
+          !isDeepStrictEqual(currentValue, backup.previousValue)
+        ) {
+          doc[backup.key] = backup.previousValue;
+          fileDirty = true;
+          revertedChanges.push({
+            target,
+            filePath,
+            description: `Restore ${backup.key} to ${JSON.stringify(backup.previousValue)}`,
+            before: currentValue,
+            after: backup.previousValue,
+          });
+        }
+      } else if (currentHasKey) {
+        delete doc[backup.key];
+        fileDirty = true;
+        revertedChanges.push({
+          target,
+          filePath,
+          description: `Remove ${backup.key}`,
+          before: currentValue,
+          after: undefined,
+        });
+      }
+    }
+
+    if (fileDirty && !dryRun) {
+      await atomicWriteFile(filePath, `${JSON.stringify(doc, null, 2)}\n`);
+    }
+  }
+
+  if (!dryRun && existingConfig !== null) {
+    const clearedConfig: KeepConfig = {
+      schemaVersion: 1,
+      updatedAtUtc: now.toISOString(),
+      settingsBackups: [],
+      claudeHookInstalled: false,
+      claudeSettingsPath: null,
+    };
+    await writeKeepConfig(agentyearHome, clearedConfig);
+  }
+
+  return {
+    dryRun,
+    revertedChanges,
+    hookRemoved,
+    ledgerPreserved: true,
+  };
+}
