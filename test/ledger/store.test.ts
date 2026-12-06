@@ -356,4 +356,135 @@ describe("upsertLedgerSessions and readLedgerSessions", () => {
       ]),
     ).rejects.toThrow(/localDay/i);
   });
+
+  it("keeps every record when two upserts race on the same monthly file", async () => {
+    const agentyearHome = await createTempDir();
+    const first = makeSession({ sessionId: "sess-race-1" });
+    const second = makeSession({
+      sessionId: "sess-race-2",
+      startedAtUtc: "2026-06-15T11:00:00.000Z",
+      endedAtUtc: "2026-06-15T11:10:00.000Z",
+    });
+
+    const results = await Promise.all([
+      upsertLedgerSessions(agentyearHome, [{ origin: "native", record: first }]),
+      upsertLedgerSessions(agentyearHome, [{ origin: "native", record: second }]),
+    ]);
+    expect(results.map((r) => r.added)).toEqual([1, 1]);
+
+    const sessions = await readLedgerSessions(agentyearHome);
+    expect(sessions.map((r) => r.sessionId).sort()).toEqual([
+      "sess-race-1",
+      "sess-race-2",
+    ]);
+    const hostDir = path.join(agentyearHome, "ledger", "v1", "host-alpha");
+    expect(await readdir(hostDir)).toEqual(["2026-06.jsonl"]);
+  });
+
+  it("preserves unparsed and future-schema lines verbatim when rewriting a monthly file", async () => {
+    const agentyearHome = await createTempDir();
+    const hostDir = path.join(agentyearHome, "ledger", "v1", "host-alpha");
+    await mkdir(hostDir, { recursive: true });
+
+    const futureLine = JSON.stringify({
+      schemaVersion: 2,
+      hostId: "host-alpha",
+      provider: "cursor",
+      sessionId: "sess-from-v0.2",
+      localDay: "2026-06-10",
+    });
+    const corruptLine = "{truncated";
+    const existing = makeSession({ sessionId: "sess-existing" });
+    const filePath = path.join(hostDir, "2026-06.jsonl");
+    await writeFile(
+      filePath,
+      `${futureLine}\n${JSON.stringify(existing)}\n${corruptLine}\n`,
+      "utf8",
+    );
+
+    const result = await upsertLedgerSessions(agentyearHome, [
+      {
+        origin: "native",
+        record: makeSession({
+          sessionId: "sess-new",
+          startedAtUtc: "2026-06-16T10:00:00.000Z",
+          endedAtUtc: "2026-06-16T10:05:00.000Z",
+          localDay: "2026-06-16",
+        }),
+      },
+    ]);
+    expect(result).toEqual({ added: 1, updated: 0, skipped: 0, filesWritten: 1 });
+
+    const lines = (await readFile(filePath, "utf8")).trim().split("\n");
+    expect(lines).toContain(futureLine);
+    expect(lines).toContain(corruptLine);
+    expect(lines).toHaveLength(4);
+
+    const sessions = await readLedgerSessions(agentyearHome);
+    expect(sessions.map((r) => r.sessionId)).toEqual(["sess-existing", "sess-new"]);
+  });
+
+  it("keeps historical costUsd and pricingVersion when an update only adds behavior", async () => {
+    const agentyearHome = await createTempDir();
+    const archived = makeSession({
+      sessionId: "sess-priced",
+      behavior: null,
+      costUsd: 0.42,
+      cacheSavingsUsd: 0.11,
+      pricingVersion: "litellm-2026-01-01",
+    });
+    await upsertLedgerSessions(agentyearHome, [{ origin: "native", record: archived }]);
+
+    const result = await upsertLedgerSessions(agentyearHome, [
+      {
+        origin: "native",
+        record: {
+          ...archived,
+          behavior: makeBehavior(),
+          costUsd: 9.99,
+          cacheSavingsUsd: 3.33,
+          pricingVersion: "litellm-2027-01-01",
+        },
+      },
+    ]);
+    expect(result.updated).toBe(1);
+
+    const [stored] = await readLedgerSessions(agentyearHome);
+    expect(stored?.behavior).not.toBeNull();
+    expect(stored?.costUsd).toBe(0.42);
+    expect(stored?.cacheSavingsUsd).toBe(0.11);
+    expect(stored?.pricingVersion).toBe("litellm-2026-01-01");
+
+    // A real token change still takes the incoming price.
+    await upsertLedgerSessions(agentyearHome, [
+      {
+        origin: "native",
+        record: {
+          ...archived,
+          endedAtUtc: "2026-06-15T10:45:00.000Z",
+          totals: makeTokens({ outputTokens: 900 }),
+          models: { [archived.primaryModel]: makeTokens({ outputTokens: 900 }) },
+          behavior: makeBehavior(),
+          costUsd: 1.5,
+          pricingVersion: "litellm-2027-01-01",
+        },
+      },
+    ]);
+    const [repriced] = await readLedgerSessions(agentyearHome);
+    expect(repriced?.costUsd).toBe(1.5);
+    expect(repriced?.pricingVersion).toBe("litellm-2027-01-01");
+  });
+});
+
+describe("getOrCreateHostId under concurrency", () => {
+  it("returns the same id to concurrent first-run callers", async () => {
+    const agentyearHome = path.join(await createTempDir(), ".agentyear");
+    const ids = await Promise.all(
+      Array.from({ length: 5 }, () => getOrCreateHostId(agentyearHome)),
+    );
+    expect(new Set(ids).size).toBe(1);
+    expect(
+      (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim(),
+    ).toBe(ids[0]);
+  });
 });

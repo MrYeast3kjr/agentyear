@@ -70,7 +70,7 @@ afterEach(async () => {
 });
 
 describe("planKeepChanges and runKeep --dry-run", () => {
-  it("plans Claude cleanupPeriodDays, T3 retention, and optional Stop hook without touching disk", async () => {
+  it("plans Claude cleanupPeriodDays, T3 retention, and optional SessionEnd hook without touching disk", async () => {
     const root = await createTempDir();
     const homeDir = path.join(root, "home");
     const claudeDir = path.join(root, "claude-config");
@@ -243,7 +243,7 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
     };
     const fixedNow = new Date("2026-10-01T12:00:00.000Z");
 
-    // 1. First runKeep: applies settings, installs Stop hook, and snapshots real fixtures
+    // 1. First runKeep: applies settings, installs SessionEnd hook, and snapshots real fixtures
     const firstKeep = await runKeep({
       env,
       homeDir,
@@ -274,10 +274,12 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
     expect(claudeAfterFirst.theme).toBe("dark");
     expect(claudeAfterFirst.cleanupPeriodDays).toBe(365);
     expect(claudeAfterFirst.hooks.PreToolUse).toEqual([existingPreToolHook]);
-    expect(claudeAfterFirst.hooks.Stop).toEqual([
-      existingUserStopHook,
+    expect(claudeAfterFirst.hooks.Stop).toEqual([existingUserStopHook]);
+    expect(claudeAfterFirst.hooks.SessionEnd).toEqual([
       {
-        hooks: [{ type: "command", command: AGENTYEAR_HOOK_COMMAND }],
+        hooks: [
+          { type: "command", command: "npx --yes agentyear snapshot --quiet" },
+        ],
       },
     ]);
 
@@ -359,7 +361,7 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
       await readFile(claudeSettingsPath, "utf8"),
     );
     expect(claudeAfterDryUninstall.cleanupPeriodDays).toBe(365);
-    expect(claudeAfterDryUninstall.hooks.Stop).toHaveLength(2);
+    expect(claudeAfterDryUninstall.hooks.SessionEnd).toHaveLength(1);
 
     // 4. Real uninstall: removes ONLY our hook, restores original settings, preserves ledger
     const uninstall = await runKeepUninstall({
@@ -447,7 +449,7 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
 
     const appliedDoc = JSON.parse(await readFile(claudeSettingsPath, "utf8"));
     expect(appliedDoc.cleanupPeriodDays).toBe(365);
-    expect(appliedDoc.hooks.Stop).toHaveLength(1);
+    expect(appliedDoc.hooks.SessionEnd).toHaveLength(1);
 
     await runKeepUninstall({ env, homeDir });
 
@@ -455,5 +457,87 @@ describe("runKeep and runKeepUninstall full round-trip", () => {
     expect(revertedDoc).toEqual({ model: "claude-sonnet-4-6" });
     expect("cleanupPeriodDays" in revertedDoc).toBe(false);
     expect("hooks" in revertedDoc).toBe(false);
+  });
+
+  it("leaves a user-raised cleanupPeriodDays and a pre-existing agentyear hook alone on uninstall", async () => {
+    const root = await createTempDir();
+    const homeDir = path.join(root, "home");
+    const claudeDir = path.join(root, "claude");
+    const agentyearHome = path.join(root, "agentyear-home");
+    await mkdir(claudeDir, { recursive: true });
+
+    const userHook = {
+      hooks: [{ type: "command", command: AGENTYEAR_HOOK_COMMAND }],
+    };
+    const claudeSettingsPath = path.join(claudeDir, "settings.json");
+    await writeFile(
+      claudeSettingsPath,
+      JSON.stringify({ cleanupPeriodDays: 30, hooks: { SessionEnd: [userHook] } }),
+      "utf8",
+    );
+    const env: NodeJS.ProcessEnv = {
+      CLAUDE_CONFIG_DIR: claudeDir,
+      AGENTYEAR_HOME: agentyearHome,
+    };
+
+    // keep without --hook: only cleanupPeriodDays changes
+    const kept = await runKeep({ env, homeDir, hostTimeZone: "UTC", adapters: [] });
+    expect(kept.appliedChanges.map((c) => c.target)).toEqual(["claude-settings"]);
+    const config = JSON.parse(
+      await readFile(path.join(agentyearHome, "config.json"), "utf8"),
+    ) as KeepConfig;
+    expect(config.claudeHookInstalled).toBe(false);
+    expect(config.settingsBackups).toEqual([
+      expect.objectContaining({ key: "cleanupPeriodDays", previousValue: 30, appliedValue: 365 }),
+    ]);
+
+    // The user later raises retention further by hand
+    const edited = JSON.parse(await readFile(claudeSettingsPath, "utf8"));
+    edited.cleanupPeriodDays = 730;
+    await writeFile(claudeSettingsPath, JSON.stringify(edited), "utf8");
+
+    const uninstall = await runKeepUninstall({ env, homeDir });
+    expect(uninstall.hookRemoved).toBe(false);
+    expect(uninstall.revertedChanges).toEqual([]);
+    expect(JSON.parse(await readFile(claudeSettingsPath, "utf8"))).toEqual({
+      cleanupPeriodDays: 730,
+      hooks: { SessionEnd: [userHook] },
+    });
+  });
+
+  it("removes a legacy Stop hook from earlier builds alongside the SessionEnd hook on uninstall", async () => {
+    const root = await createTempDir();
+    const homeDir = path.join(root, "home");
+    const claudeDir = path.join(root, "claude");
+    const agentyearHome = path.join(root, "agentyear-home");
+    await mkdir(claudeDir, { recursive: true });
+
+    const userStop = { hooks: [{ type: "command", command: "echo keep-me" }] };
+    const claudeSettingsPath = path.join(claudeDir, "settings.json");
+    await writeFile(
+      claudeSettingsPath,
+      JSON.stringify({
+        cleanupPeriodDays: 400,
+        hooks: {
+          Stop: [userStop, { hooks: [{ type: "command", command: "agentyear snapshot --quiet" }] }],
+        },
+      }),
+      "utf8",
+    );
+    const env: NodeJS.ProcessEnv = {
+      CLAUDE_CONFIG_DIR: claudeDir,
+      AGENTYEAR_HOME: agentyearHome,
+    };
+
+    await runKeep({ env, homeDir, hostTimeZone: "UTC", installHook: true, adapters: [] });
+    const installed = JSON.parse(await readFile(claudeSettingsPath, "utf8"));
+    expect(installed.hooks.SessionEnd).toHaveLength(1);
+
+    const uninstall = await runKeepUninstall({ env, homeDir });
+    expect(uninstall.hookRemoved).toBe(true);
+    expect(JSON.parse(await readFile(claudeSettingsPath, "utf8"))).toEqual({
+      cleanupPeriodDays: 400,
+      hooks: { Stop: [userStop] },
+    });
   });
 });

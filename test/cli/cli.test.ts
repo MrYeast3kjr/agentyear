@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runCli } from "../../src/cli.js";
+import { runCli, sanitizeWarning } from "../../src/cli.js";
 import type { RecapReport } from "../../src/domain/types.js";
 
 const tempDirs: string[] = [];
@@ -54,6 +54,18 @@ async function createFixtureIo(overrides?: {
   };
 }
 
+// The fixtures deliberately contain corrupt lines, so warnings are expected,
+// but they must never carry a raw filesystem path.
+function expectOnlySanitizedWarnings(stderr: string, fixturesRoot: string): void {
+  const lines = stderr.split("\n").filter((line) => line.length > 0);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const line of lines) {
+    expect(line.startsWith("agentyear: warning: ")).toBe(true);
+    expect(line).not.toContain(fixturesRoot);
+    expect(line).not.toContain(fixturesRoot.replaceAll("\\", "/"));
+  }
+}
+
 describe("agentyear CLI E2E", () => {
   it("outputs a valid RecapReport JSON with real totals and zero raw paths for --json --year 2026", async () => {
     const ctx = await createFixtureIo();
@@ -89,7 +101,7 @@ describe("agentyear CLI E2E", () => {
     const exitCode = await runCli(["--no-open", "--year", "2026"], ctx.io);
 
     expect(exitCode).toBe(0);
-    expect(ctx.getStderr()).toBe("");
+    expectOnlySanitizedWarnings(ctx.getStderr(), ctx.fixturesRoot);
 
     const output = ctx.getStdout();
     expect(output).not.toContain("\u001b[");
@@ -132,7 +144,7 @@ describe("agentyear CLI E2E", () => {
     const exitCode = await runCli(["--year", "2026"], ctx.io);
 
     expect(exitCode).toBe(0);
-    expect(ctx.getStderr()).toBe("");
+    expectOnlySanitizedWarnings(ctx.getStderr(), ctx.fixturesRoot);
     expect(openedUrls).toHaveLength(1);
     expect(openedUrls[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(ctx.getStdout()).toContain(openedUrls[0]!);
@@ -253,5 +265,87 @@ describe("agentyear CLI E2E", () => {
     expect(await runCli(["--json", "--year", "2026"], recapAfterUninstall.io)).toBe(0);
     const reportAfter = JSON.parse(recapAfterUninstall.getStdout()) as RecapReport;
     expect(reportAfter.sessionCount).toBe(report.sessionCount);
+  });
+
+  it("reports scan warnings on stderr without raw filesystem paths, and stays silent for --json and snapshot --quiet", async () => {
+    const tempHome = await mkdtemp(path.join(os.tmpdir(), "agentyear-warn-cli-"));
+    tempDirs.push(tempHome);
+    const workspaceDir = path.join(tempHome, "claude", "projects", "secret-client-repo");
+    await mkdir(workspaceDir, { recursive: true });
+    const fixture = await readFile(
+      path.resolve("test/fixtures/claude/projects/alpha-workspace/claude-session-streaming.jsonl"),
+      "utf8",
+    );
+    await writeFile(
+      path.join(workspaceDir, "broken-session.jsonl"),
+      `${fixture.trimEnd()}\n{not json\n`,
+      "utf8",
+    );
+
+    const run = async (args: string[]) => {
+      let out = "";
+      let err = "";
+      const code = await runCli(args, {
+        env: {
+          AGENTYEAR_HOME: path.join(tempHome, "agentyear"),
+          CLAUDE_CONFIG_DIR: path.join(tempHome, "claude"),
+          CODEX_HOME: path.join(tempHome, "no-codex"),
+          ANTIGRAVITY_DATA_DIR: path.join(tempHome, "no-antigravity"),
+          T3_HOME: path.join(tempHome, "no-t3"),
+        },
+        homeDir: tempHome,
+        stdout: (t: string) => {
+          out += t;
+        },
+        stderr: (t: string) => {
+          err += t;
+        },
+        isTTY: false,
+        now: new Date("2026-12-06T12:00:00Z"),
+        hostTimeZone: "UTC",
+      });
+      return { code, out, err };
+    };
+
+    const recap = await run(["--no-open", "--year", "2026"]);
+    expect(recap.code).toBe(0);
+    expect(recap.err).toContain("warning: claude: skipped malformed JSON line");
+    expect(recap.err).toContain("broken-session.jsonl");
+    expect(recap.err).not.toContain(tempHome);
+    expect(recap.err).not.toContain("secret-client-repo");
+    expect(recap.out).not.toContain("skipped malformed");
+
+    const json = await run(["--json", "--year", "2026"]);
+    expect(json.code).toBe(0);
+    expect(json.err).toBe("");
+    expect(() => JSON.parse(json.out)).not.toThrow();
+
+    const snapshot = await run(["snapshot", "--year", "2026"]);
+    expect(snapshot.code).toBe(0);
+    expect(snapshot.err).toContain("warning: claude: skipped malformed JSON line");
+    expect(snapshot.err).not.toContain(tempHome);
+
+    const quiet = await run(["snapshot", "--quiet", "--year", "2026"]);
+    expect(quiet.err).toBe("");
+  });
+
+  it("sanitizeWarning strips absolute Windows, UNC, POSIX, and home paths, including paths with spaces", () => {
+    const home = String.raw`C:\Users\someone`;
+    const cases = [
+      String.raw`opencode: ENOENT: no such file or directory, open 'C:\Users\someone\My Projects\db.sqlite'`,
+      String.raw`read failed at C:\Users\someone\proj\x.jsonl`,
+      "read failed at D:/work/secret-repo/x.jsonl",
+      String.raw`read failed at \\fileserver\share\secret-repo\x.jsonl`,
+      "EACCES: permission denied, open '/home/someone/secret repo/x.jsonl'",
+      "read failed at /var/lib/secret-repo/x.jsonl",
+    ];
+    for (const warning of cases) {
+      const sanitized = sanitizeWarning(warning, home);
+      expect(sanitized).not.toMatch(/someone|secret|share|work|My Projects|proj/);
+      expect(sanitized).toContain("<path>");
+    }
+    expect(sanitizeWarning("claude: skipped malformed JSON line 3 in a.jsonl", home)).toBe(
+      "claude: skipped malformed JSON line 3 in a.jsonl",
+    );
   });
 });

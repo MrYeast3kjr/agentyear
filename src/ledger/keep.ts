@@ -18,7 +18,13 @@ import {
   type UpsertLedgerResult,
 } from "./store.js";
 
-export const AGENTYEAR_HOOK_COMMAND = "agentyear snapshot --quiet";
+export const AGENTYEAR_HOOK_COMMAND = "npx --yes agentyear snapshot --quiet";
+/** Fires once per Claude Code session (Stop fires on every assistant turn). */
+const CLAUDE_HOOK_EVENT = "SessionEnd";
+/** Event used by pre-release builds; still cleaned up on --uninstall. */
+const LEGACY_CLAUDE_HOOK_EVENT = "Stop";
+const AGENTYEAR_HOOK_COMMAND_PATTERN =
+  /^(?:npx\s+(?:--yes|-y)\s+)?agentyear\s+snapshot\s+--quiet$/;
 
 const CLAUDE_TARGET_CLEANUP_DAYS = 365;
 const T3_TARGET_RETENTION = "unlimited";
@@ -29,6 +35,8 @@ export interface SettingBackup {
   readonly hadKey: boolean;
   readonly previousValue?: unknown;
   readonly fileExisted: boolean;
+  /** Value keep wrote; --uninstall reverts only while the file still holds it. */
+  readonly appliedValue?: unknown;
 }
 
 export interface KeepConfig {
@@ -181,12 +189,13 @@ function isAgentyearCommandHook(item: unknown): boolean {
   return (
     isRecord(item) &&
     item["type"] === "command" &&
-    item["command"] === AGENTYEAR_HOOK_COMMAND
+    typeof item["command"] === "string" &&
+    AGENTYEAR_HOOK_COMMAND_PATTERN.test(item["command"].trim())
   );
 }
 
-function hasAgentyearStopHook(stopEntries: readonly unknown[]): boolean {
-  for (const entry of stopEntries) {
+function hasAgentyearHook(entries: readonly unknown[]): boolean {
+  for (const entry of entries) {
     if (isAgentyearCommandHook(entry)) {
       return true;
     }
@@ -199,7 +208,7 @@ function hasAgentyearStopHook(stopEntries: readonly unknown[]): boolean {
   return false;
 }
 
-function makeAgentyearStopHookEntry(): Record<string, unknown> {
+function makeAgentyearHookEntry(): Record<string, unknown> {
   return {
     hooks: [
       {
@@ -210,14 +219,14 @@ function makeAgentyearStopHookEntry(): Record<string, unknown> {
   };
 }
 
-function removeAgentyearStopHook(stopEntries: readonly unknown[]): {
+function removeAgentyearHook(entries: readonly unknown[]): {
   readonly removed: boolean;
   readonly remaining: unknown[];
 } {
   let removed = false;
   const remaining: unknown[] = [];
 
-  for (const entry of stopEntries) {
+  for (const entry of entries) {
     if (isAgentyearCommandHook(entry)) {
       removed = true;
       continue;
@@ -353,23 +362,22 @@ export async function planKeepChanges(
         `Expected "hooks" to be an object in "${claudeSettingsPath}".`,
       );
     }
-    const existingStop =
-      existingHooks !== undefined ? existingHooks["Stop"] : undefined;
-    if (existingStop !== undefined && !Array.isArray(existingStop)) {
+    const existingList =
+      existingHooks !== undefined ? existingHooks[CLAUDE_HOOK_EVENT] : undefined;
+    if (existingList !== undefined && !Array.isArray(existingList)) {
       throw new Error(
-        `Expected "hooks.Stop" to be an array in "${claudeSettingsPath}".`,
+        `Expected "hooks.${CLAUDE_HOOK_EVENT}" to be an array in "${claudeSettingsPath}".`,
       );
     }
 
-    const currentStopList = existingStop ?? [];
-    if (!hasAgentyearStopHook(currentStopList)) {
-      const nextStopList = [...currentStopList, makeAgentyearStopHookEntry()];
+    const currentList = existingList ?? [];
+    if (!hasAgentyearHook(currentList)) {
       planned.push({
         target: "claude-hook",
         filePath: claudeSettingsPath,
-        description: `Install Claude Code Stop hook "${AGENTYEAR_HOOK_COMMAND}"`,
-        before: existingStop,
-        after: nextStopList,
+        description: `Install Claude Code ${CLAUDE_HOOK_EVENT} hook "${AGENTYEAR_HOOK_COMMAND}"`,
+        before: existingList,
+        after: [...currentList, makeAgentyearHookEntry()],
       });
     }
   }
@@ -516,64 +524,39 @@ export async function runKeep(options: KeepOptions): Promise<KeepResult> {
       }
     }
 
+    const persistConfig = async (): Promise<void> => {
+      await writeKeepConfig(agentyearHome, {
+        schemaVersion: 1,
+        updatedAtUtc: now.toISOString(),
+        settingsBackups: Array.from(backupsByKey.values()),
+        claudeHookInstalled,
+        claudeSettingsPath,
+      });
+    };
+
     for (const [filePath, fileChanges] of changesByFile.entries()) {
       const loaded = await readJsonObject(filePath);
       const doc = loaded.data;
 
+      const applySetting = (key: string, value: unknown): void => {
+        const bKey = backupKey(filePath, key);
+        const prior = backupsByKey.get(bKey);
+        const hadKey = Object.prototype.hasOwnProperty.call(doc, key);
+        const original: SettingBackup =
+          prior ??
+          (hadKey
+            ? { filePath, key, hadKey: true, previousValue: doc[key], fileExisted: loaded.exists }
+            : { filePath, key, hadKey: false, fileExisted: loaded.exists });
+        backupsByKey.set(bKey, { ...original, appliedValue: value });
+        doc[key] = value;
+      };
+
       for (const change of fileChanges) {
         if (change.target === "claude-settings") {
-          const bKey = backupKey(filePath, "cleanupPeriodDays");
-          if (!backupsByKey.has(bKey)) {
-            const hadKey = Object.prototype.hasOwnProperty.call(
-              doc,
-              "cleanupPeriodDays",
-            );
-            backupsByKey.set(
-              bKey,
-              hadKey
-                ? {
-                    filePath,
-                    key: "cleanupPeriodDays",
-                    hadKey: true,
-                    previousValue: doc["cleanupPeriodDays"],
-                    fileExisted: loaded.exists,
-                  }
-                : {
-                    filePath,
-                    key: "cleanupPeriodDays",
-                    hadKey: false,
-                    fileExisted: loaded.exists,
-                  },
-            );
-          }
-          doc["cleanupPeriodDays"] = CLAUDE_TARGET_CLEANUP_DAYS;
+          applySetting("cleanupPeriodDays", CLAUDE_TARGET_CLEANUP_DAYS);
           appliedChanges.push(change);
         } else if (change.target === "t3-settings") {
-          const bKey = backupKey(filePath, "usageHistoryRetentionDays");
-          if (!backupsByKey.has(bKey)) {
-            const hadKey = Object.prototype.hasOwnProperty.call(
-              doc,
-              "usageHistoryRetentionDays",
-            );
-            backupsByKey.set(
-              bKey,
-              hadKey
-                ? {
-                    filePath,
-                    key: "usageHistoryRetentionDays",
-                    hadKey: true,
-                    previousValue: doc["usageHistoryRetentionDays"],
-                    fileExisted: loaded.exists,
-                  }
-                : {
-                    filePath,
-                    key: "usageHistoryRetentionDays",
-                    hadKey: false,
-                    fileExisted: loaded.exists,
-                  },
-            );
-          }
-          doc["usageHistoryRetentionDays"] = T3_TARGET_RETENTION;
+          applySetting("usageHistoryRetentionDays", T3_TARGET_RETENTION);
           appliedChanges.push(change);
         } else if (change.target === "claude-hook") {
           const rawHooks = doc["hooks"];
@@ -584,36 +567,32 @@ export async function runKeep(options: KeepOptions): Promise<KeepResult> {
           }
           const hooksObj: Record<string, unknown> =
             rawHooks !== undefined ? { ...rawHooks } : {};
-          const rawStop = hooksObj["Stop"];
-          if (rawStop !== undefined && !Array.isArray(rawStop)) {
+          const rawList = hooksObj[CLAUDE_HOOK_EVENT];
+          if (rawList !== undefined && !Array.isArray(rawList)) {
             throw new Error(
-              `Expected "hooks.Stop" to be an array in "${filePath}".`,
+              `Expected "hooks.${CLAUDE_HOOK_EVENT}" to be an array in "${filePath}".`,
             );
           }
-          const stopList: unknown[] = rawStop !== undefined ? [...rawStop] : [];
-          if (!hasAgentyearStopHook(stopList)) {
-            stopList.push(makeAgentyearStopHookEntry());
+          const hookList: unknown[] = rawList !== undefined ? [...rawList] : [];
+          if (!hasAgentyearHook(hookList)) {
+            hookList.push(makeAgentyearHookEntry());
+            claudeHookInstalled = true;
+            claudeSettingsPath = filePath;
           }
-          hooksObj["Stop"] = stopList;
+          hooksObj[CLAUDE_HOOK_EVENT] = hookList;
           doc["hooks"] = hooksObj;
-          claudeHookInstalled = true;
-          claudeSettingsPath = filePath;
           appliedChanges.push(change);
         }
       }
 
+      // Record the rollback data before touching the external file, so a
+      // failure mid-way is always recoverable with --uninstall.
+      await persistConfig();
       await atomicWriteFile(filePath, `${JSON.stringify(doc, null, 2)}\n`);
     }
 
     if (appliedChanges.length > 0 || existingConfig === null) {
-      const nextConfig: KeepConfig = {
-        schemaVersion: 1,
-        updatedAtUtc: now.toISOString(),
-        settingsBackups: Array.from(backupsByKey.values()),
-        claudeHookInstalled,
-        claudeSettingsPath,
-      };
-      await writeKeepConfig(agentyearHome, nextConfig);
+      await persistConfig();
     }
   }
 
@@ -668,11 +647,10 @@ export async function runKeepUninstall(
       filesToInspect.set(resolved, first.filePath);
     }
   }
+  // Only remove a hook keep itself installed; a user-added one stays.
+  const removeHook = existingConfig?.claudeHookInstalled === true;
   const resolvedClaudeSettingsPath = path.resolve(claudeSettingsPath);
-  if (
-    existingConfig?.claudeHookInstalled === true ||
-    (await pathExists(claudeSettingsPath))
-  ) {
+  if (removeHook) {
     if (!filesToInspect.has(resolvedClaudeSettingsPath)) {
       filesToInspect.set(resolvedClaudeSettingsPath, claudeSettingsPath);
     }
@@ -687,35 +665,39 @@ export async function runKeepUninstall(
     const doc = loaded.data;
     let fileDirty = false;
 
-    if (resolvedPath === resolvedClaudeSettingsPath) {
-      const rawHooks = doc["hooks"];
-      if (isRecord(rawHooks) && Array.isArray(rawHooks["Stop"])) {
-        const beforeStop = rawHooks["Stop"];
-        const { removed, remaining } = removeAgentyearStopHook(beforeStop);
-        if (removed) {
-          hookRemoved = true;
-          fileDirty = true;
-          const nextHooks: Record<string, unknown> = { ...rawHooks };
-          if (remaining.length === 0) {
-            delete nextHooks["Stop"];
-          } else {
-            nextHooks["Stop"] = remaining;
-          }
-
-          if (Object.keys(nextHooks).length === 0) {
-            delete doc["hooks"];
-          } else {
-            doc["hooks"] = nextHooks;
-          }
-
-          revertedChanges.push({
-            target: "claude-hook",
-            filePath,
-            description: `Remove Claude Code Stop hook "${AGENTYEAR_HOOK_COMMAND}"`,
-            before: beforeStop,
-            after: remaining.length > 0 ? remaining : undefined,
-          });
+    if (removeHook && resolvedPath === resolvedClaudeSettingsPath) {
+      for (const event of [CLAUDE_HOOK_EVENT, LEGACY_CLAUDE_HOOK_EVENT]) {
+        const rawHooks = doc["hooks"];
+        if (!isRecord(rawHooks) || !Array.isArray(rawHooks[event])) {
+          continue;
         }
+        const beforeList = rawHooks[event];
+        const { removed, remaining } = removeAgentyearHook(beforeList);
+        if (!removed) {
+          continue;
+        }
+        hookRemoved = true;
+        fileDirty = true;
+        const nextHooks: Record<string, unknown> = { ...rawHooks };
+        if (remaining.length === 0) {
+          delete nextHooks[event];
+        } else {
+          nextHooks[event] = remaining;
+        }
+
+        if (Object.keys(nextHooks).length === 0) {
+          delete doc["hooks"];
+        } else {
+          doc["hooks"] = nextHooks;
+        }
+
+        revertedChanges.push({
+          target: "claude-hook",
+          filePath,
+          description: `Remove Claude Code ${event} hook "${AGENTYEAR_HOOK_COMMAND}"`,
+          before: beforeList,
+          after: remaining.length > 0 ? remaining : undefined,
+        });
       }
     }
 
@@ -730,12 +712,20 @@ export async function runKeepUninstall(
         backup.key === "usageHistoryRetentionDays"
           ? "t3-settings"
           : "claude-settings";
+      const appliedValue =
+        "appliedValue" in backup
+          ? backup.appliedValue
+          : backup.key === "usageHistoryRetentionDays"
+            ? T3_TARGET_RETENTION
+            : CLAUDE_TARGET_CLEANUP_DAYS;
+
+      // The user changed the value after keep ran; their edit wins.
+      if (!currentHasKey || !isDeepStrictEqual(currentValue, appliedValue)) {
+        continue;
+      }
 
       if (backup.hadKey) {
-        if (
-          !currentHasKey ||
-          !isDeepStrictEqual(currentValue, backup.previousValue)
-        ) {
+        if (!isDeepStrictEqual(currentValue, backup.previousValue)) {
           doc[backup.key] = backup.previousValue;
           fileDirty = true;
           revertedChanges.push({
@@ -746,7 +736,7 @@ export async function runKeepUninstall(
             after: backup.previousValue,
           });
         }
-      } else if (currentHasKey) {
+      } else {
         delete doc[backup.key];
         fileDirty = true;
         revertedChanges.push({

@@ -14,10 +14,10 @@ npx agentyear --no-open             # print the summary without starting the stu
 
 npx agentyear keep --dry-run        # show planned retention changes, touch nothing
 npx agentyear keep                  # raise retention settings (after confirmation) and snapshot the ledger
-npx agentyear keep --hook           # also install a reversible Claude Code Stop hook
+npx agentyear keep --hook           # also install a reversible Claude Code SessionEnd hook
 npx agentyear keep --uninstall      # revert settings and remove the hook, keep the ledger
 
-npx agentyear snapshot --quiet      # incremental ledger snapshot (what the hook runs)
+npx agentyear snapshot --quiet      # incremental ledger snapshot (the hook runs `npx --yes agentyear snapshot --quiet`)
 ```
 
 Example terminal summary (synthetic data):
