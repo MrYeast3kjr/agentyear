@@ -1,0 +1,726 @@
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { normalizeTokens } from "../domain/normalize.js";
+import { sumTokens, totalTokenCount } from "../domain/tokens.js";
+import type {
+  NormalizedSessionRecord,
+  NormalizedTokens,
+} from "../domain/types.js";
+import type {
+  ProviderAdapter,
+  ProviderScanOptions,
+  ProviderScanResult,
+} from "./interface.js";
+import {
+  buildSessionRecord,
+  deriveProviderCoverage,
+  isWithinWindow,
+  pathExists,
+  recordHourHit,
+  walkFiles,
+} from "./shared.js";
+
+interface SessionAccumulator {
+  readonly sessionId: string;
+  rawWorkspacePath: string | null;
+  startedAtMs: number | null;
+  endedAtMs: number | null;
+  readonly models: Record<string, NormalizedTokens>;
+  readonly toolCalls: Record<string, number>;
+  messageCount: number;
+  readonly hourCounts: Record<number, number>;
+  hasTokens: boolean;
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function isJsonRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function firstNonEmptyString(...values: readonly unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return null;
+}
+
+function parseTimestampMs(value: unknown): number | null {
+  if (typeof value === "bigint") {
+    const asNumber = Number(value);
+    return parseTimestampMs(asNumber);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) {
+      return null;
+    }
+    // Treat Unix seconds (< 1e11, i.e. before year 5138 in seconds / before 1973 in ms) as seconds.
+    return value < 1e11 ? Math.floor(value * 1000) : Math.floor(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      return parseTimestampMs(Number(trimmed));
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+function sanitizeNonNegInt(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return Math.floor(value);
+}
+
+function formatError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function normalizeRootKey(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function getOrCreateAccumulator(
+  map: Map<string, SessionAccumulator>,
+  sessionId: string,
+): SessionAccumulator {
+  let acc = map.get(sessionId);
+  if (acc === undefined) {
+    acc = {
+      sessionId,
+      rawWorkspacePath: null,
+      startedAtMs: null,
+      endedAtMs: null,
+      models: {},
+      toolCalls: {},
+      messageCount: 0,
+      hourCounts: {},
+      hasTokens: false,
+    };
+    map.set(sessionId, acc);
+  }
+  return acc;
+}
+
+function recordTimestamp(acc: SessionAccumulator, tsMs: number | null): void {
+  if (tsMs === null) {
+    return;
+  }
+  if (acc.startedAtMs === null || tsMs < acc.startedAtMs) {
+    acc.startedAtMs = tsMs;
+  }
+  if (acc.endedAtMs === null || tsMs > acc.endedAtMs) {
+    acc.endedAtMs = tsMs;
+  }
+}
+
+function extractModelId(data: JsonRecord): string {
+  const directModelId = firstNonEmptyString(data["modelID"], data["modelId"]);
+  if (directModelId !== null) {
+    return directModelId;
+  }
+
+  const rawModel = data["model"];
+  if (typeof rawModel === "string") {
+    const trimmed = rawModel.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  } else if (isJsonRecord(rawModel)) {
+    const nested = firstNonEmptyString(
+      rawModel["id"],
+      rawModel["modelID"],
+      rawModel["modelId"],
+      rawModel["name"],
+    );
+    if (nested !== null) {
+      return nested;
+    }
+  }
+
+  return "unknown";
+}
+
+function extractNormalizedTokens(data: JsonRecord): NormalizedTokens | null {
+  const rawTokens = data["tokens"];
+  if (!isJsonRecord(rawTokens)) {
+    return null;
+  }
+
+  const cache = isJsonRecord(rawTokens["cache"]) ? rawTokens["cache"] : null;
+  const rawOutput = sanitizeNonNegInt(rawTokens["output"]);
+  const rawReasoning = sanitizeNonNegInt(rawTokens["reasoning"]);
+
+  // OpenCode reports `reasoning` separately from `output`.
+  // Roll `reasoning` into `outputTokens` so `reasoningTokens` remains a subset of `outputTokens`.
+  const normalized = normalizeTokens(
+    {
+      inputTokens: sanitizeNonNegInt(rawTokens["input"]),
+      cachedInputTokens: sanitizeNonNegInt(cache?.["read"]),
+      cacheCreationTokens: sanitizeNonNegInt(cache?.["write"]),
+      outputTokens: rawOutput + rawReasoning,
+      reasoningTokens: rawReasoning,
+    },
+    "anthropic-split",
+  );
+
+  return totalTokenCount(normalized) > 0 ? normalized : null;
+}
+
+function applyMessageData(
+  acc: SessionAccumulator,
+  data: JsonRecord,
+  rowCreatedMs: number | null,
+  rowUpdatedMs: number | null,
+  hostTimeZone: string,
+): void {
+  const timeObj = isJsonRecord(data["time"]) ? data["time"] : null;
+  const createdMs = parseTimestampMs(timeObj?.["created"]) ?? rowCreatedMs;
+  const completedMs =
+    parseTimestampMs(timeObj?.["completed"]) ??
+    parseTimestampMs(timeObj?.["updated"]) ??
+    rowUpdatedMs;
+
+  recordTimestamp(acc, createdMs);
+  recordTimestamp(acc, completedMs);
+
+  const hitMs = createdMs ?? completedMs;
+  if (hitMs !== null) {
+    recordHourHit(acc.hourCounts, hitMs, hostTimeZone);
+  }
+
+  acc.messageCount += 1;
+
+  const tokens = extractNormalizedTokens(data);
+  if (tokens !== null) {
+    const modelId = extractModelId(data);
+    const existing = acc.models[modelId];
+    acc.models[modelId] = existing ? sumTokens(existing, tokens) : tokens;
+    acc.hasTokens = true;
+  }
+}
+
+function applyToolPartData(
+  acc: SessionAccumulator,
+  data: JsonRecord,
+  partTypeColumn: string | null,
+): void {
+  const effectiveType = firstNonEmptyString(partTypeColumn, data["type"]);
+  if (effectiveType !== "tool") {
+    return;
+  }
+
+  const toolName = firstNonEmptyString(data["tool"], data["name"]);
+  if (toolName !== null) {
+    acc.toolCalls[toolName] = (acc.toolCalls[toolName] ?? 0) + 1;
+  }
+}
+
+function listTableColumns(db: DatabaseSync, tableName: string): Set<string> {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as ReadonlyArray<
+    Record<string, unknown>
+  >;
+  const cols = new Set<string>();
+  for (const row of rows) {
+    const name = row["name"];
+    if (typeof name === "string") {
+      cols.add(name);
+    }
+  }
+  return cols;
+}
+
+function parseJsonString(
+  raw: unknown,
+  contextLabel: string,
+  warnings: string[],
+): JsonRecord | null {
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isJsonRecord(parsed)) {
+      warnings.push(`Skipping non-object JSON in ${contextLabel}.`);
+      return null;
+    }
+    return parsed;
+  } catch (error) {
+    warnings.push(`Skipping corrupt JSON in ${contextLabel}: ${formatError(error)}`);
+    return null;
+  }
+}
+
+function readSqliteSchema(
+  db: DatabaseSync,
+  schema: {
+    readonly label: string;
+    readonly sessionTable: string;
+    readonly messageTable: string;
+    readonly partTable: string;
+  },
+  tables: ReadonlySet<string>,
+  hostTimeZone: string,
+  warnings: string[],
+): Map<string, SessionAccumulator> {
+  const accumulators = new Map<string, SessionAccumulator>();
+  if (!tables.has(schema.messageTable)) {
+    return accumulators;
+  }
+
+  if (tables.has(schema.sessionTable)) {
+    const sessionCols = listTableColumns(db, schema.sessionTable);
+    const selectParts = ["id"];
+    selectParts.push(
+      sessionCols.has("directory") ? "directory" : "NULL AS directory",
+    );
+    selectParts.push(sessionCols.has("path") ? "path" : "NULL AS path");
+    selectParts.push(
+      sessionCols.has("time_created") ? "time_created" : "NULL AS time_created",
+    );
+    selectParts.push(
+      sessionCols.has("time_updated") ? "time_updated" : "NULL AS time_updated",
+    );
+
+    const sessionRows = db
+      .prepare(`SELECT ${selectParts.join(", ")} FROM ${schema.sessionTable}`)
+      .all() as ReadonlyArray<Record<string, unknown>>;
+
+    for (const row of sessionRows) {
+      const sessionId = firstNonEmptyString(row["id"]);
+      if (sessionId === null) {
+        continue;
+      }
+      const acc = getOrCreateAccumulator(accumulators, sessionId);
+      const workspacePath = firstNonEmptyString(row["directory"], row["path"]);
+      if (workspacePath !== null) {
+        acc.rawWorkspacePath = workspacePath;
+      }
+      recordTimestamp(acc, parseTimestampMs(row["time_created"]));
+      recordTimestamp(acc, parseTimestampMs(row["time_updated"]));
+    }
+  }
+
+  const msgCols = listTableColumns(db, schema.messageTable);
+  const msgSelectParts = [
+    msgCols.has("session_id") ? "session_id" : "NULL AS session_id",
+    msgCols.has("time_created") ? "time_created" : "NULL AS time_created",
+    msgCols.has("time_updated") ? "time_updated" : "NULL AS time_updated",
+    msgCols.has("data") ? "data" : "NULL AS data",
+  ];
+
+  const messageRows = db
+    .prepare(`SELECT ${msgSelectParts.join(", ")} FROM ${schema.messageTable}`)
+    .all() as ReadonlyArray<Record<string, unknown>>;
+
+  for (const row of messageRows) {
+    const sessionId = firstNonEmptyString(row["session_id"]);
+    if (sessionId === null) {
+      continue;
+    }
+    const data = parseJsonString(
+      row["data"],
+      `OpenCode ${schema.label} ${schema.messageTable} (${sessionId})`,
+      warnings,
+    );
+    if (data === null) {
+      continue;
+    }
+    const acc = getOrCreateAccumulator(accumulators, sessionId);
+    applyMessageData(
+      acc,
+      data,
+      parseTimestampMs(row["time_created"]),
+      parseTimestampMs(row["time_updated"]),
+      hostTimeZone,
+    );
+  }
+
+  if (tables.has(schema.partTable)) {
+    const partCols = listTableColumns(db, schema.partTable);
+    const partSelectParts = [
+      partCols.has("session_id") ? "session_id" : "NULL AS session_id",
+      partCols.has("type") ? "type" : "NULL AS type",
+      partCols.has("data") ? "data" : "NULL AS data",
+    ];
+
+    const partRows = db
+      .prepare(`SELECT ${partSelectParts.join(", ")} FROM ${schema.partTable}`)
+      .all() as ReadonlyArray<Record<string, unknown>>;
+
+    for (const row of partRows) {
+      const sessionId = firstNonEmptyString(row["session_id"]);
+      if (sessionId === null) {
+        continue;
+      }
+      const partTypeCol = firstNonEmptyString(row["type"]);
+      if (partTypeCol !== null && partTypeCol !== "tool") {
+        continue;
+      }
+      const data = parseJsonString(
+        row["data"],
+        `OpenCode ${schema.label} ${schema.partTable} (${sessionId})`,
+        warnings,
+      );
+      if (data === null) {
+        continue;
+      }
+      const acc = accumulators.get(sessionId);
+      if (acc !== undefined) {
+        applyToolPartData(acc, data, partTypeCol);
+      }
+    }
+  }
+
+  return accumulators;
+}
+
+function scanSqliteDatabase(
+  dbPath: string,
+  hostTimeZone: string,
+  collected: Map<string, SessionAccumulator>,
+  warnings: string[],
+): void {
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const tableRows = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as ReadonlyArray<Record<string, unknown>>;
+
+    const tables = new Set<string>();
+    for (const row of tableRows) {
+      if (typeof row["name"] === "string") {
+        tables.add(row["name"]);
+      }
+    }
+
+    // Prefer v2 over v1 when the same session exists in both (migrated DBs),
+    // while still capturing v1-only sessions.
+    const v2Sessions = readSqliteSchema(
+      db,
+      {
+        label: "v2",
+        sessionTable: "session_v2",
+        messageTable: "session_message",
+        partTable: "session_part",
+      },
+      tables,
+      hostTimeZone,
+      warnings,
+    );
+
+    for (const [sessionId, acc] of v2Sessions) {
+      if (acc.hasTokens && !collected.has(sessionId)) {
+        collected.set(sessionId, acc);
+      }
+    }
+
+    const v1Sessions = readSqliteSchema(
+      db,
+      {
+        label: "v1",
+        sessionTable: "session",
+        messageTable: "message",
+        partTable: "part",
+      },
+      tables,
+      hostTimeZone,
+      warnings,
+    );
+
+    for (const [sessionId, acc] of v1Sessions) {
+      if (acc.hasTokens && !collected.has(sessionId)) {
+        collected.set(sessionId, acc);
+      }
+    }
+  } catch (error) {
+    warnings.push(
+      `Failed to read OpenCode SQLite database (${path.basename(dbPath)}): ${formatError(error)}`,
+    );
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close errors on failed/already-closed database handles.
+    }
+  }
+}
+
+async function scanLegacyStorage(
+  storageDir: string,
+  hostTimeZone: string,
+  collected: Map<string, SessionAccumulator>,
+  warnings: string[],
+): Promise<void> {
+  if (!(await pathExists(storageDir))) {
+    return;
+  }
+
+  const categories = ["session", "message", "part"] as const;
+  const legacyAccumulators = new Map<string, SessionAccumulator>();
+  const messageToSession = new Map<string, string>();
+  const pendingParts: Array<{
+    readonly fileName: string;
+    readonly data: JsonRecord;
+    readonly fallbackParent: string;
+  }> = [];
+
+  for (const category of categories) {
+    const categoryDir = path.join(storageDir, category);
+    if (!(await pathExists(categoryDir))) {
+      continue;
+    }
+
+    const jsonFiles = await walkFiles(categoryDir, (_filePath, fileName) =>
+      fileName.endsWith(".json"),
+    );
+
+    for (const filePath of jsonFiles) {
+      let rawContent: string;
+      try {
+        rawContent = await readFile(filePath, "utf8");
+      } catch (error) {
+        warnings.push(
+          `Failed to read OpenCode legacy file (${path.basename(filePath)}): ${formatError(error)}`,
+        );
+        continue;
+      }
+
+      const parsed = parseJsonString(
+        rawContent,
+        `OpenCode legacy JSON (${path.basename(filePath)})`,
+        warnings,
+      );
+      if (parsed === null) {
+        continue;
+      }
+
+      if (category === "session") {
+        const sessionId =
+          firstNonEmptyString(parsed["id"]) ?? path.basename(filePath, ".json");
+        if (sessionId.length === 0) {
+          continue;
+        }
+        const acc = getOrCreateAccumulator(legacyAccumulators, sessionId);
+        const workspacePath = firstNonEmptyString(
+          parsed["directory"],
+          parsed["path"],
+        );
+        if (workspacePath !== null) {
+          acc.rawWorkspacePath = workspacePath;
+        }
+        const timeObj = isJsonRecord(parsed["time"]) ? parsed["time"] : null;
+        recordTimestamp(acc, parseTimestampMs(timeObj?.["created"]));
+        recordTimestamp(acc, parseTimestampMs(timeObj?.["updated"]));
+      } else if (category === "message") {
+        const parentDirName = path.basename(path.dirname(filePath));
+        const sessionId = firstNonEmptyString(
+          parsed["sessionID"],
+          parsed["sessionId"],
+          parsed["session_id"],
+          parentDirName !== "message" ? parentDirName : null,
+        );
+        if (sessionId === null) {
+          continue;
+        }
+        const messageId =
+          firstNonEmptyString(parsed["id"]) ?? path.basename(filePath, ".json");
+        if (messageId.length > 0) {
+          messageToSession.set(messageId, sessionId);
+        }
+        const acc = getOrCreateAccumulator(legacyAccumulators, sessionId);
+        applyMessageData(acc, parsed, null, null, hostTimeZone);
+      } else {
+        pendingParts.push({
+          fileName: path.basename(filePath),
+          data: parsed,
+          fallbackParent: path.basename(path.dirname(filePath)),
+        });
+      }
+    }
+  }
+
+  for (const part of pendingParts) {
+    const messageId = firstNonEmptyString(
+      part.data["messageID"],
+      part.data["messageId"],
+      part.data["message_id"],
+      part.fallbackParent !== "part" ? part.fallbackParent : null,
+    );
+    const sessionId = firstNonEmptyString(
+      part.data["sessionID"],
+      part.data["sessionId"],
+      part.data["session_id"],
+      messageId !== null ? messageToSession.get(messageId) : null,
+    );
+    if (sessionId === null) {
+      continue;
+    }
+    const acc = legacyAccumulators.get(sessionId);
+    if (acc !== undefined) {
+      applyToolPartData(acc, part.data, null);
+    }
+  }
+
+  for (const [sessionId, acc] of legacyAccumulators) {
+    if (acc.hasTokens && !collected.has(sessionId)) {
+      collected.set(sessionId, acc);
+    }
+  }
+}
+
+export const opencodeAdapter: ProviderAdapter = {
+  id: "opencode",
+  providersCovered: ["opencode"],
+
+  async detectRoots(
+    env: NodeJS.ProcessEnv,
+    homeDir: string,
+  ): Promise<readonly string[]> {
+    const override = firstNonEmptyString(env["OPENCODE_DATA_DIR"]);
+    if (override !== null) {
+      return (await pathExists(override)) ? [override] : [];
+    }
+
+    const candidates: Array<string | null> = [
+      path.join(homeDir, ".local", "share", "opencode"),
+      env["XDG_DATA_HOME"]
+        ? path.join(env["XDG_DATA_HOME"], "opencode")
+        : null,
+      env["LOCALAPPDATA"] ? path.join(env["LOCALAPPDATA"], "opencode") : null,
+      env["APPDATA"] ? path.join(env["APPDATA"], "opencode") : null,
+      path.join(homeDir, "Library", "Application Support", "opencode"),
+    ];
+
+    const roots: string[] = [];
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+      if (candidate === null) {
+        continue;
+      }
+      const key = normalizeRootKey(candidate);
+      if (seen.has(key)) {
+        continue;
+      }
+      if (await pathExists(candidate)) {
+        seen.add(key);
+        roots.push(candidate);
+      }
+    }
+
+    return roots;
+  },
+
+  async scan(options: ProviderScanOptions): Promise<ProviderScanResult> {
+    const warnings: string[] = [];
+    const collected = new Map<string, SessionAccumulator>();
+
+    for (const root of options.roots) {
+      let rootStat;
+      try {
+        rootStat = await stat(root);
+      } catch {
+        continue;
+      }
+
+      if (rootStat.isFile()) {
+        scanSqliteDatabase(root, options.hostTimeZone, collected, warnings);
+        continue;
+      }
+
+      if (!rootStat.isDirectory()) {
+        continue;
+      }
+
+      const dbPath = path.join(root, "opencode.db");
+      if (await pathExists(dbPath)) {
+        scanSqliteDatabase(dbPath, options.hostTimeZone, collected, warnings);
+      }
+
+      const storageDir = path.join(root, "storage");
+      await scanLegacyStorage(
+        storageDir,
+        options.hostTimeZone,
+        collected,
+        warnings,
+      );
+    }
+
+    const sessions: NormalizedSessionRecord[] = [];
+    for (const acc of collected.values()) {
+      if (acc.startedAtMs === null || acc.endedAtMs === null) {
+        continue;
+      }
+      if (
+        !isWithinWindow(
+          acc.startedAtMs,
+          acc.endedAtMs,
+          options.sinceUtcMs,
+          options.untilUtcMs,
+        )
+      ) {
+        continue;
+      }
+
+      const record = buildSessionRecord({
+        hostId: options.hostId,
+        hostTimeZone: options.hostTimeZone,
+        provider: "opencode",
+        source: "opencode",
+        sessionId: acc.sessionId,
+        rawWorkspacePath: acc.rawWorkspacePath,
+        startedAtMs: acc.startedAtMs,
+        endedAtMs: acc.endedAtMs,
+        models: acc.models,
+        tokenDefinitionApplied: "anthropic-split",
+        behavior: {
+          toolCalls: acc.toolCalls,
+          messageCount: acc.messageCount,
+          hourCounts: acc.hourCounts,
+        },
+      });
+
+      if (record !== null) {
+        sessions.push(record);
+      }
+    }
+
+    sessions.sort((a, b) =>
+      a.startedAtUtc !== b.startedAtUtc
+        ? a.startedAtUtc < b.startedAtUtc
+          ? -1
+          : 1
+        : a.sessionId < b.sessionId
+          ? -1
+          : a.sessionId > b.sessionId
+            ? 1
+            : 0,
+    );
+
+    return {
+      sessions,
+      coverage: [
+        deriveProviderCoverage({
+          provider: "opencode",
+          source: "opencode",
+          sessions,
+        }),
+      ],
+      warnings,
+    };
+  },
+};

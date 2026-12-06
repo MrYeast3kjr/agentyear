@@ -1,0 +1,553 @@
+import { readdir, readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { normalizeTokens } from "../domain/normalize.js";
+import { sumTokens, totalTokenCount } from "../domain/tokens.js";
+import type {
+  NormalizedSessionRecord,
+  NormalizedTokens,
+} from "../domain/types.js";
+import type {
+  ProviderAdapter,
+  ProviderScanOptions,
+  ProviderScanResult,
+} from "./interface.js";
+import {
+  buildSessionRecord,
+  deriveProviderCoverage,
+  isWithinWindow,
+  pathExists,
+  recordHourHit,
+} from "./shared.js";
+
+const SKIP_DIRS = new Set([
+  "steps",
+  "scratch",
+  ".user_uploaded",
+  "node_modules",
+  ".git",
+  "code_tracker",
+  "annotations",
+  "browser_recordings",
+]);
+
+interface SessionTranscriptCandidates {
+  readonly primary: string[];
+  readonly full: string[];
+  readonly chunks: string[];
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function isJsonRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function firstNonEmptyString(...values: readonly unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return null;
+}
+
+function firstNumber(...values: readonly unknown[]): number | undefined {
+  for (const value of values) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function parseTimestampMs(value: unknown): number | null {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) {
+      return null;
+    }
+    return value < 1e11 ? Math.floor(value * 1000) : Math.floor(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) {
+      return null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+function formatError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function normalizeRootKey(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function deriveSessionId(filePath: string): string {
+  const segments = path
+    .resolve(filePath)
+    .split(/[\\/]/)
+    .filter((segment) => segment.length > 0);
+
+  for (let i = segments.length - 2; i >= 0; i -= 1) {
+    if (segments[i] === "brain") {
+      const next = segments[i + 1];
+      if (
+        next !== undefined &&
+        next !== ".system_generated" &&
+        next !== "logs" &&
+        next !== "chunks" &&
+        !next.endsWith(".jsonl")
+      ) {
+        return next;
+      }
+    }
+  }
+
+  for (let i = segments.length - 2; i >= 1; i -= 1) {
+    if (segments[i] === ".system_generated") {
+      const prev = segments[i - 1];
+      if (prev !== undefined && prev.length > 0) {
+        return prev;
+      }
+    }
+  }
+
+  const parentDir = path.basename(path.dirname(filePath));
+  if (parentDir === "transcript") {
+    const grandParent = path.basename(path.dirname(path.dirname(filePath)));
+    if (grandParent === "chunks") {
+      const greatGrandParent = path.dirname(
+        path.dirname(path.dirname(filePath)),
+      );
+      const base = path.basename(greatGrandParent);
+      if (base === "logs") {
+        const aboveLogs = path.basename(path.dirname(greatGrandParent));
+        if (aboveLogs.length > 0) {
+          return aboveLogs;
+        }
+      } else if (base.length > 0) {
+        return base;
+      }
+    }
+  }
+
+  return parentDir;
+}
+
+function getOrCreateCandidates(
+  map: Map<string, SessionTranscriptCandidates>,
+  sessionId: string,
+): SessionTranscriptCandidates {
+  let entry = map.get(sessionId);
+  if (entry === undefined) {
+    entry = { primary: [], full: [], chunks: [] };
+    map.set(sessionId, entry);
+  }
+  return entry;
+}
+
+function classifyAndRegister(
+  filePath: string,
+  fileName: string,
+  candidatesBySession: Map<string, SessionTranscriptCandidates>,
+): void {
+  const segments = path
+    .resolve(filePath)
+    .split(/[\\/]/)
+    .filter((segment) => segment.length > 0);
+  const parent = segments[segments.length - 2];
+  const grandParent = segments[segments.length - 3];
+
+  if (grandParent === "chunks" && parent === "transcript") {
+    if (fileName.endsWith(".jsonl")) {
+      const sessionId = deriveSessionId(filePath);
+      getOrCreateCandidates(candidatesBySession, sessionId).chunks.push(
+        filePath,
+      );
+    }
+    return;
+  }
+
+  if (segments.includes("chunks")) {
+    return;
+  }
+
+  if (fileName === "transcript.jsonl") {
+    const sessionId = deriveSessionId(filePath);
+    getOrCreateCandidates(candidatesBySession, sessionId).primary.push(
+      filePath,
+    );
+  } else if (fileName === "transcript_full.jsonl") {
+    const sessionId = deriveSessionId(filePath);
+    getOrCreateCandidates(candidatesBySession, sessionId).full.push(filePath);
+  }
+}
+
+async function discoverTranscriptCandidates(
+  roots: readonly string[],
+): Promise<Map<string, SessionTranscriptCandidates>> {
+  const candidatesBySession = new Map<string, SessionTranscriptCandidates>();
+
+  async function visit(currentDir: string): Promise<void> {
+    let entries;
+    try {
+      entries = await readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        if (SKIP_DIRS.has(entry.name)) {
+          continue;
+        }
+        if (
+          entry.name === "transcript_full" &&
+          path.basename(currentDir) === "chunks"
+        ) {
+          continue;
+        }
+        await visit(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+        classifyAndRegister(fullPath, entry.name, candidatesBySession);
+      }
+    }
+  }
+
+  for (const root of roots) {
+    let rootStat;
+    try {
+      rootStat = await stat(root);
+    } catch {
+      continue;
+    }
+
+    if (rootStat.isFile()) {
+      classifyAndRegister(root, path.basename(root), candidatesBySession);
+    } else if (rootStat.isDirectory()) {
+      await visit(root);
+    }
+  }
+
+  return candidatesBySession;
+}
+
+function selectSessionFiles(
+  candidates: SessionTranscriptCandidates,
+): readonly string[] {
+  const sortStrings = (list: string[]): string[] =>
+    [...list].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  if (candidates.primary.length > 0) {
+    const sorted = sortStrings(candidates.primary);
+    const first = sorted[0];
+    return first !== undefined ? [first] : [];
+  }
+  if (candidates.full.length > 0) {
+    const sorted = sortStrings(candidates.full);
+    const first = sorted[0];
+    return first !== undefined ? [first] : [];
+  }
+  return sortStrings(candidates.chunks);
+}
+
+async function parseSessionFiles(
+  sessionId: string,
+  files: readonly string[],
+  options: ProviderScanOptions,
+  warnings: string[],
+): Promise<NormalizedSessionRecord | null> {
+  let startedAtMs: number | null = null;
+  let endedAtMs: number | null = null;
+  let messageCount = 0;
+  let rawWorkspacePath: string | null = null;
+  let lastSeenModel: string | null = null;
+  const models: Record<string, NormalizedTokens> = {};
+  const toolCalls: Record<string, number> = {};
+  const hourCounts: Record<number, number> = {};
+
+  for (const filePath of files) {
+    let content: string;
+    try {
+      content = await readFile(filePath, "utf8");
+    } catch (error) {
+      warnings.push(
+        `Failed to read Antigravity transcript (${sessionId}/${path.basename(filePath)}): ${formatError(error)}`,
+      );
+      continue;
+    }
+
+    const lines = content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]?.trim();
+      if (!line) {
+        continue;
+      }
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch (error) {
+        warnings.push(
+          `Skipping corrupt JSONL line ${i + 1} in Antigravity session ${sessionId}: ${formatError(error)}`,
+        );
+        continue;
+      }
+
+      if (!isJsonRecord(parsed)) {
+        warnings.push(
+          `Skipping non-object JSONL line ${i + 1} in Antigravity session ${sessionId}.`,
+        );
+        continue;
+      }
+
+      if (rawWorkspacePath === null) {
+        rawWorkspacePath = firstNonEmptyString(
+          parsed["cwd"],
+          parsed["workspace"],
+          parsed["workspace_path"],
+        );
+      }
+
+      const timestampMs = parseTimestampMs(
+        parsed["created_at"] ?? parsed["createdAt"] ?? parsed["timestamp"],
+      );
+      if (timestampMs !== null) {
+        if (startedAtMs === null || timestampMs < startedAtMs) {
+          startedAtMs = timestampMs;
+        }
+        if (endedAtMs === null || timestampMs > endedAtMs) {
+          endedAtMs = timestampMs;
+        }
+      }
+
+      const stepType = firstNonEmptyString(parsed["type"]);
+      const isDialogueStep =
+        stepType === "USER_INPUT" || stepType === "PLANNER_RESPONSE";
+      if (isDialogueStep) {
+        messageCount += 1;
+        if (timestampMs !== null) {
+          recordHourHit(hourCounts, timestampMs, options.hostTimeZone);
+        }
+      }
+
+      const rawToolCalls = parsed["tool_calls"];
+      if (Array.isArray(rawToolCalls)) {
+        for (const call of rawToolCalls) {
+          if (!isJsonRecord(call)) {
+            continue;
+          }
+          const toolName = firstNonEmptyString(call["name"], call["tool_name"]);
+          if (toolName !== null) {
+            toolCalls[toolName] = (toolCalls[toolName] ?? 0) + 1;
+          }
+        }
+      }
+
+      const stepModel = firstNonEmptyString(parsed["model"]);
+      if (stepModel !== null) {
+        lastSeenModel = stepModel;
+      }
+
+      const usageObj = isJsonRecord(parsed["usage"]) ? parsed["usage"] : null;
+      const rawInput = firstNumber(
+        parsed["input_tokens"],
+        usageObj?.["input_tokens"],
+      );
+      const rawCacheRead = firstNumber(
+        parsed["cache_read_tokens"],
+        usageObj?.["cache_read_tokens"],
+      );
+      const rawCacheCreate = firstNumber(
+        parsed["cache_creation_tokens"],
+        parsed["cache_write_tokens"],
+        usageObj?.["cache_creation_tokens"],
+        usageObj?.["cache_write_tokens"],
+      );
+      const rawOutput = firstNumber(
+        parsed["output_tokens"],
+        usageObj?.["output_tokens"],
+      );
+      const rawReasoning = firstNumber(
+        parsed["reasoning_tokens"],
+        parsed["thinking_tokens"],
+        usageObj?.["reasoning_tokens"],
+        usageObj?.["thinking_tokens"],
+      );
+
+      if (
+        rawInput !== undefined ||
+        rawCacheRead !== undefined ||
+        rawCacheCreate !== undefined ||
+        rawOutput !== undefined ||
+        rawReasoning !== undefined
+      ) {
+        // Real Antigravity transcript.jsonl logs report `input_tokens` (uncached)
+        // and `cache_read_tokens` (cached) as separate split buckets (so cached
+        // reads routinely exceed `input_tokens` on warm turns).
+        const normalized = normalizeTokens(
+          {
+            inputTokens: rawInput,
+            cachedInputTokens: rawCacheRead,
+            cacheCreationTokens: rawCacheCreate,
+            outputTokens: rawOutput,
+            reasoningTokens: rawReasoning,
+          },
+          "anthropic-split",
+        );
+
+        if (totalTokenCount(normalized) > 0) {
+          const modelId = stepModel ?? lastSeenModel ?? "unknown";
+          const existing = models[modelId];
+          models[modelId] = existing
+            ? sumTokens(existing, normalized)
+            : normalized;
+
+          if (!isDialogueStep && timestampMs !== null) {
+            recordHourHit(hourCounts, timestampMs, options.hostTimeZone);
+          }
+        }
+      }
+    }
+  }
+
+  if (startedAtMs === null || endedAtMs === null) {
+    return null;
+  }
+
+  if (
+    !isWithinWindow(
+      startedAtMs,
+      endedAtMs,
+      options.sinceUtcMs,
+      options.untilUtcMs,
+    )
+  ) {
+    return null;
+  }
+
+  return buildSessionRecord({
+    hostId: options.hostId,
+    hostTimeZone: options.hostTimeZone,
+    provider: "antigravity",
+    source: "antigravity",
+    sessionId,
+    rawWorkspacePath,
+    startedAtMs,
+    endedAtMs,
+    models,
+    tokenDefinitionApplied: "anthropic-split",
+    behavior: {
+      toolCalls,
+      messageCount,
+      hourCounts,
+    },
+  });
+}
+
+export const antigravityAdapter: ProviderAdapter = {
+  id: "antigravity",
+  providersCovered: ["antigravity"],
+
+  async detectRoots(
+    env: NodeJS.ProcessEnv,
+    homeDir: string,
+  ): Promise<readonly string[]> {
+    const override = firstNonEmptyString(env["ANTIGRAVITY_DATA_DIR"]);
+    if (override !== null) {
+      return (await pathExists(override)) ? [override] : [];
+    }
+
+    const t3Home = firstNonEmptyString(env["T3_HOME"]);
+    const candidates: Array<string | null> = [
+      path.join(homeDir, ".gemini", "antigravity", "brain"),
+      t3Home !== null
+        ? path.join(t3Home, "userdata", "providers", "antigravity")
+        : path.join(homeDir, ".t3", "userdata", "providers", "antigravity"),
+      env["APPDATA"] ? path.join(env["APPDATA"], "antigravity") : null,
+    ];
+
+    const roots: string[] = [];
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+      if (candidate === null) {
+        continue;
+      }
+      const key = normalizeRootKey(candidate);
+      if (seen.has(key)) {
+        continue;
+      }
+      if (await pathExists(candidate)) {
+        seen.add(key);
+        roots.push(candidate);
+      }
+    }
+
+    return roots;
+  },
+
+  async scan(options: ProviderScanOptions): Promise<ProviderScanResult> {
+    const warnings: string[] = [];
+    const sessions: NormalizedSessionRecord[] = [];
+    const candidatesBySession = await discoverTranscriptCandidates(
+      options.roots,
+    );
+
+    const sortedSessionIds = [...candidatesBySession.keys()].sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+
+    for (const sessionId of sortedSessionIds) {
+      const candidates = candidatesBySession.get(sessionId);
+      if (candidates === undefined) {
+        continue;
+      }
+      const selectedFiles = selectSessionFiles(candidates);
+      if (selectedFiles.length === 0) {
+        continue;
+      }
+      const record = await parseSessionFiles(
+        sessionId,
+        selectedFiles,
+        options,
+        warnings,
+      );
+      if (record !== null) {
+        sessions.push(record);
+      }
+    }
+
+    sessions.sort((a, b) =>
+      a.startedAtUtc !== b.startedAtUtc
+        ? a.startedAtUtc < b.startedAtUtc
+          ? -1
+          : 1
+        : a.sessionId < b.sessionId
+          ? -1
+          : a.sessionId > b.sessionId
+            ? 1
+            : 0,
+    );
+
+    return {
+      sessions,
+      coverage: [
+        deriveProviderCoverage({
+          provider: "antigravity",
+          source: "antigravity",
+          sessions,
+        }),
+      ],
+      warnings,
+    };
+  },
+};
