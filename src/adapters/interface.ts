@@ -15,6 +15,8 @@ export interface ProviderScanOptions {
 
 export interface ProviderScanResult {
   readonly sessions: readonly NormalizedSessionRecord[];
+  /** Individual runs for source precedence and ledger snapshots, when grouped. */
+  readonly sessionRuns?: readonly NormalizedSessionRecord[];
   readonly coverage: readonly ProviderCoverage[];
   readonly warnings: readonly string[];
 }

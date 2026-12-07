@@ -1,3 +1,5 @@
+import { withRunMetadata } from "./sessionRuns.js";
+import { totalTokenCount } from "./tokens.js";
 import type { NormalizedSessionRecord, RecordOrigin } from "./types.js";
 
 const ORIGIN_PRECEDENCE: Readonly<Record<RecordOrigin, number>> = {
@@ -58,6 +60,11 @@ export function shouldReplaceSession(
   existing: TaggedSessionRecord,
   candidate: TaggedSessionRecord,
 ): boolean {
+  if (existing.record.run !== undefined || candidate.record.run !== undefined) {
+    const existingHasUsage = totalTokenCount(existing.record.totals) > 0;
+    const candidateHasUsage = totalTokenCount(candidate.record.totals) > 0;
+    if (existingHasUsage !== candidateHasUsage) return candidateHasUsage;
+  }
   const existingPrecedence = effectivePrecedence(existing);
   const candidatePrecedence = effectivePrecedence(candidate);
 
@@ -96,6 +103,16 @@ export function shouldReplaceSession(
   );
 }
 
+export function mergeDuplicateSession(
+  existing: TaggedSessionRecord | undefined,
+  candidate: TaggedSessionRecord,
+): TaggedSessionRecord {
+  if (existing === undefined) return candidate;
+  const [preferred, fallback] = shouldReplaceSession(existing, candidate)
+    ? [candidate, existing] : [existing, candidate];
+  return { ...preferred, record: withRunMetadata(preferred.record, fallback.record) };
+}
+
 /**
  * Monotonic, idempotent ledger-upsert predicate (ARCHITECTURE.md §4 & §5):
  * replaces an archived record only when the candidate has equal or higher
@@ -121,6 +138,13 @@ export function shouldUpsertLedgerSession(
   const candidateEndValid = Number.isFinite(candidateEndMs);
   const existingOutput = existing.record.totals.outputTokens;
   const candidateOutput = candidate.record.totals.outputTokens;
+  if (
+    candidate.record.run !== undefined &&
+    totalTokenCount(candidate.record.totals) === 0 &&
+    totalTokenCount(existing.record.totals) > 0
+  ) {
+    return false;
+  }
 
   const addsActiveDuration =
     candidate.record.activeDurationMs !== undefined &&
@@ -181,9 +205,7 @@ export function mergeSessionRecords(
       const candidate: TaggedSessionRecord = { origin: batch.origin, record };
       const existing = merged.get(key);
 
-      if (existing === undefined || shouldReplaceSession(existing, candidate)) {
-        merged.set(key, candidate);
-      }
+      merged.set(key, mergeDuplicateSession(existing, candidate));
     }
   }
 

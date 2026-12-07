@@ -1,6 +1,8 @@
+import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTokens } from "../domain/normalize.js";
+import { groupSessionRuns, isSessionAncestorId } from "../domain/sessionRuns.js";
 import { sumTokens, totalTokenCount } from "../domain/tokens.js";
 import type {
   NormalizedSessionRecord,
@@ -19,6 +21,7 @@ import {
   isWithinWindow,
   recordHourHit,
   walkFiles,
+  withSessionAncestors,
 } from "./shared.js";
 
 const FILE_TIME_SLACK_MS = 24 * 60 * 60 * 1000;
@@ -56,6 +59,38 @@ function readNonEmptyString(value: unknown): string | null {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+}
+
+function readParentId(payload: Record<string, unknown>): string | undefined {
+  const source = isRecord(payload.source) ? payload.source : null;
+  const subagent = isRecord(source?.subagent) ? source.subagent : null;
+  const threadSpawn = isRecord(subagent?.thread_spawn) ? subagent.thread_spawn : null;
+  const parentId = payload.parent_thread_id ?? threadSpawn?.parent_thread_id;
+  return isSessionAncestorId(parentId) ? parentId : undefined;
+}
+
+async function readRolloutHeader(filePath: string): Promise<unknown> {
+  try {
+    if (filePath.endsWith(".zst")) {
+      const content = decompressRollout(await readFile(filePath));
+      const newline = content.indexOf(10);
+      return parseRolloutLine(content, 0, newline === -1 ? content.length : newline);
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of createReadStream(filePath)) {
+      const newline = chunk.indexOf(10);
+      if (newline !== -1) {
+        chunks.push(chunk.subarray(0, newline));
+        break;
+      }
+      chunks.push(chunk);
+    }
+    const firstLine = Buffer.concat(chunks);
+    return parseRolloutLine(firstLine, 0, firstLine.length);
+  } catch {
+    // Unreadable out-of-window headers contribute no ancestry.
+  }
+  return null;
 }
 
 function readNonNegativeInt(value: unknown): number | undefined {
@@ -182,12 +217,18 @@ export const codexAdapter: ProviderAdapter = {
 
   async scan(options: ProviderScanOptions): Promise<ProviderScanResult> {
     const rollouts = await findCodexRollouts(options);
-    const scan = await scanCodexRollouts(options, rollouts.map(({ filePath }) => filePath));
+    const scan = await scanCodexRollouts(options, rollouts);
     return mergeCodexRolloutScans([scan]);
   },
 };
 
-export async function findCodexRollouts(options: ProviderScanOptions) {
+interface CodexRollout {
+  readonly filePath: string;
+  readonly size: number;
+  readonly metadataOnly: boolean;
+}
+
+export async function findCodexRollouts(options: ProviderScanOptions): Promise<CodexRollout[]> {
   const files = new Map<string, string>();
   for (const root of options.roots) {
     const found = await walkFiles(
@@ -202,38 +243,49 @@ export async function findCodexRollouts(options: ProviderScanOptions) {
     }
   }
 
-  const rollouts = await Promise.all([...files.values()].map(async (filePath) => {
+  return Promise.all([...files.values()].map(async (filePath) => {
     try {
       // Codex appends activity as it happens. Metadata changes also catch
       // copies and restores that preserved mtime.
       const { mtimeMs, ctimeMs, birthtimeMs, size } = await stat(filePath);
       // One day of slack covers coarse filesystem timestamps and clock skew.
-      if (Math.max(mtimeMs, ctimeMs, birthtimeMs) < options.sinceUtcMs - FILE_TIME_SLACK_MS) {
-        return null;
-      }
-      return { filePath, size };
+      const metadataOnly = Math.max(mtimeMs, ctimeMs, birthtimeMs) < options.sinceUtcMs - FILE_TIME_SLACK_MS;
+      return { filePath, size: metadataOnly ? 0 : size, metadataOnly };
     } catch {
       // Let the read report inaccessible files.
-      return { filePath, size: 0 };
+      return { filePath, size: 0, metadataOnly: false };
     }
   }));
-  return rollouts.filter((rollout) => rollout !== null);
 }
 
 export interface CodexScanBatch {
   readonly options: ProviderScanOptions;
-  readonly files: readonly string[];
+  readonly files: readonly CodexRollout[];
 }
 
-export type CodexRolloutScan = Pick<ProviderScanResult, "sessions" | "warnings">;
+export interface CodexRolloutScan {
+  readonly sessions: readonly NormalizedSessionRecord[];
+  readonly warnings: readonly string[];
+  readonly parents: ReadonlyMap<string, string>;
+}
 
 export async function scanCodexRollouts(
   options: ProviderScanOptions,
-  files: readonly string[],
+  files: readonly CodexRollout[],
 ): Promise<CodexRolloutScan> {
   const warnings: string[] = [];
   const sessions: NormalizedSessionRecord[] = [];
-  for (const filePath of files) {
+  const parents = new Map<string, string>();
+  for (const { filePath, metadataOnly } of files) {
+    if (metadataOnly) {
+      const header = await readRolloutHeader(filePath);
+      if (isRecord(header) && header.type === "session_meta" && isRecord(header.payload)) {
+        const id = readNonEmptyString(header.payload.id) ?? readNonEmptyString(header.payload.session_id);
+        const parentId = readParentId(header.payload);
+        if (id !== null && parentId !== undefined) parents.set(id, parentId);
+      }
+      continue;
+    }
     const result = await readRollout(filePath);
     if (result.kind === "warning") {
       warnings.push(result.warning);
@@ -319,6 +371,8 @@ export async function scanCodexRollouts(
           if (metaId !== null) {
             sessionId = metaId;
           }
+          const parentId = readParentId(payload);
+          if (parentId !== undefined) parents.set(sessionId, parentId);
           const metaCwd = readNonEmptyString(payload.cwd);
           if (metaCwd !== null && rawWorkspacePath === null) {
             rawWorkspacePath = metaCwd;
@@ -462,6 +516,7 @@ export async function scanCodexRollouts(
       startedAtMs,
       endedAtMs,
       activityTimestampsMs,
+      trackRun: true,
       models,
       tokenDefinitionApplied: "openai-inclusive",
       behavior: {
@@ -475,14 +530,17 @@ export async function scanCodexRollouts(
       sessions.push(record);
     }
   }
-  return { sessions, warnings };
+  return { sessions, warnings, parents };
 }
 
 export function mergeCodexRolloutScans(
   scans: readonly CodexRolloutScan[],
 ): ProviderScanResult {
   const sessionsById = new Map<string, NormalizedSessionRecord>();
-  for (const { sessions } of scans) {
+  const parents = new Map<string, string>();
+  for (const scan of scans) {
+    for (const [child, parent] of scan.parents) parents.set(child, parent);
+    const { sessions } = scan;
     for (const session of sessions) {
       const existing = sessionsById.get(session.sessionId);
       if (!existing || isRicherRecord(session, existing)) {
@@ -491,7 +549,8 @@ export function mergeCodexRolloutScans(
     }
   }
   const warnings = scans.flatMap((scan) => scan.warnings);
-  const sessions = [...sessionsById.values()].sort((a, b) => {
+  const sessionRuns = withSessionAncestors([...sessionsById.values()], parents);
+  const sessions = groupSessionRuns(sessionRuns).sort((a, b) => {
     if (a.startedAtUtc !== b.startedAtUtc) {
       return a.startedAtUtc < b.startedAtUtc ? -1 : 1;
     }
@@ -500,6 +559,7 @@ export function mergeCodexRolloutScans(
 
   return {
     sessions,
+    sessionRuns,
     coverage: [
       deriveProviderCoverage({
         provider: "codex",

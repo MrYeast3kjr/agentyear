@@ -65,12 +65,11 @@ async function scanCodexConcurrently(
   options: ProviderScanOptions,
   hasOtherProviders: boolean,
 ): Promise<ProviderScanResult> {
-  const rollouts = await findCodexRollouts(options);
-  const files = rollouts.map(({ filePath }) => filePath);
+  const files = await findCodexRollouts(options);
   if (files.length === 0) return mergeCodexRolloutScans([]);
 
-  const totalBytes = rollouts.reduce((total, { size }) => total + size, 0);
-  if (rollouts.length < 2 || totalBytes < 16 * 1024 * 1024) {
+  const totalBytes = files.reduce((total, { size }) => total + size, 0);
+  if (files.length < 2 || totalBytes < 16 * 1024 * 1024) {
     const scan = hasOtherProviders
       ? await runCodexWorker({ options, files })
       : await scanCodexRollouts(options, files);
@@ -80,7 +79,7 @@ async function scanCodexConcurrently(
   // Keep both groups contiguous so warning order and duplicate tie-breaking
   // match a serial scan. Balance by bytes since file sizes vary substantially.
   let bytes = 0;
-  const middle = rollouts.findIndex(({ size }) => {
+  const middle = files.findIndex(({ size }) => {
     bytes += size;
     return bytes >= totalBytes / 2;
   }) + 1;
@@ -137,7 +136,7 @@ export async function scanAllAdapters(
     }
     const origin: RecordOrigin =
       adapter.id === "t3-cache" ? "t3-cache" : "native";
-    batches.push({ origin, sessions: result.sessions });
+    batches.push({ origin, sessions: result.sessionRuns ?? result.sessions });
     coverage.push(...result.coverage);
     warnings.push(...result.warnings);
   }

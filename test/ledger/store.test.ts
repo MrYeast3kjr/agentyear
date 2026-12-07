@@ -134,6 +134,31 @@ describe("getOrCreateHostId", () => {
 });
 
 describe("upsertLedgerSessions and readLedgerSessions", () => {
+  it("keeps child ancestry when rewriting a month with duplicate rows", async () => {
+    const home = await createTempDir();
+    const cached = makeSession({ source: "t3-cache", sessionId: "child" });
+    const native = makeSession({
+      sessionId: "child",
+      totals: makeTokens({
+        uncachedInputTokens: 0, cachedInputTokens: 0, cacheCreationTokens: 0,
+        outputTokens: 0, reasoningTokens: 0,
+      }),
+      models: {},
+      run: { ancestorIds: ["root"] },
+    });
+    const dir = path.join(home, "ledger", "v1", cached.hostId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "2026-06.jsonl"), [
+      JSON.stringify(native), JSON.stringify(cached), "",
+    ].join("\n"));
+
+    await upsertLedgerSessions(home, [{ origin: "native", record: makeSession({ sessionId: "root" }) }]);
+    const child = (await readLedgerSessions(home)).find((record) => record.sessionId === "child");
+    expect(child).toMatchObject({
+      source: "t3-cache", totals: { outputTokens: 300 }, run: { ancestorIds: ["root"] },
+    });
+  });
+
   it("writes per-host monthly JSONL files, skips identical re-runs, and preserves historical costUsd/pricingVersion", async () => {
     const agentyearHome = await createTempDir();
     const hostId = await getOrCreateHostId(agentyearHome);

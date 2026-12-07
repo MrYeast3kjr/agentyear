@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { normalizeTokens } from "../domain/normalize.js";
+import { groupSessionRuns, isSessionAncestorId } from "../domain/sessionRuns.js";
 import { sumTokens, totalTokenCount } from "../domain/tokens.js";
 import type {
   NormalizedSessionRecord,
@@ -19,10 +20,12 @@ import {
   pathExists,
   recordHourHit,
   walkFiles,
+  withSessionAncestors,
 } from "./shared.js";
 
 interface SessionAccumulator {
   readonly sessionId: string;
+  parentId: string | undefined;
   rawWorkspacePath: string | null;
   sessionTimestampMs: number | null;
   startedAtMs: number | null;
@@ -98,6 +101,7 @@ function getOrCreateAccumulator(
   if (acc === undefined) {
     acc = {
       sessionId,
+      parentId: undefined,
       rawWorkspacePath: null,
       sessionTimestampMs: null,
       startedAtMs: null,
@@ -112,6 +116,23 @@ function getOrCreateAccumulator(
     map.set(sessionId, acc);
   }
   return acc;
+}
+
+function collectOpenCodeRuns(
+  collected: Map<string, SessionAccumulator>,
+  incoming: ReadonlyMap<string, SessionAccumulator>,
+): void {
+  for (const [id, candidate] of incoming) {
+    const existing = collected.get(id);
+    if (existing === undefined) {
+      collected.set(id, candidate);
+    } else if (!existing.hasTokens && candidate.hasTokens) {
+      candidate.parentId ??= existing.parentId;
+      collected.set(id, candidate);
+    } else {
+      existing.parentId ??= candidate.parentId;
+    }
+  }
 }
 
 function recordTimestamp(acc: SessionAccumulator, tsMs: number | null): void {
@@ -317,13 +338,11 @@ function readSqliteSchema(
   warnings: string[],
 ): Map<string, SessionAccumulator> {
   const accumulators = new Map<string, SessionAccumulator>();
-  if (!tables.has(schema.messageTable)) {
-    return accumulators;
-  }
 
   if (tables.has(schema.sessionTable)) {
     const sessionCols = listTableColumns(db, schema.sessionTable);
     const selectParts = ["id"];
+    selectParts.push(sessionCols.has("parent_id") ? "parent_id" : "NULL AS parent_id");
     selectParts.push(
       sessionCols.has("directory") ? "directory" : "NULL AS directory",
     );
@@ -345,6 +364,7 @@ function readSqliteSchema(
         continue;
       }
       const acc = getOrCreateAccumulator(accumulators, sessionId);
+      if (isSessionAncestorId(row.parent_id)) acc.parentId = row.parent_id;
       const workspacePath = firstNonEmptyString(row["directory"], row["path"]);
       if (workspacePath !== null) {
         acc.rawWorkspacePath = workspacePath;
@@ -354,6 +374,9 @@ function readSqliteSchema(
     }
   }
 
+  if (!tables.has(schema.messageTable)) {
+    return accumulators;
+  }
   const msgCols = listTableColumns(db, schema.messageTable);
   const msgSelectParts = [
     msgCols.has("session_id") ? "session_id" : "NULL AS session_id",
@@ -476,11 +499,7 @@ async function scanSqliteDatabase(
       warnings,
     );
 
-    for (const [sessionId, acc] of v2Sessions) {
-      if (acc.hasTokens && !collected.has(sessionId)) {
-        collected.set(sessionId, acc);
-      }
-    }
+    collectOpenCodeRuns(collected, v2Sessions);
 
     const v1Sessions = readSqliteSchema(
       db,
@@ -495,11 +514,7 @@ async function scanSqliteDatabase(
       warnings,
     );
 
-    for (const [sessionId, acc] of v1Sessions) {
-      if (acc.hasTokens && !collected.has(sessionId)) {
-        collected.set(sessionId, acc);
-      }
-    }
+    collectOpenCodeRuns(collected, v1Sessions);
   } catch (error) {
     warnings.push(
       `Failed to read OpenCode SQLite database (${path.basename(dbPath)}): ${formatError(error)}`,
@@ -569,6 +584,7 @@ async function scanLegacyStorage(
           continue;
         }
         const acc = getOrCreateAccumulator(legacyAccumulators, sessionId);
+        if (isSessionAncestorId(parsed.parentID)) acc.parentId = parsed.parentID;
         const workspacePath = firstNonEmptyString(
           parsed["directory"],
           parsed["path"],
@@ -629,11 +645,7 @@ async function scanLegacyStorage(
     }
   }
 
-  for (const [sessionId, acc] of legacyAccumulators) {
-    if (acc.hasTokens && !collected.has(sessionId)) {
-      collected.set(sessionId, acc);
-    }
-  }
+  collectOpenCodeRuns(collected, legacyAccumulators);
 }
 
 export const opencodeAdapter: ProviderAdapter = {
@@ -682,8 +694,10 @@ export const opencodeAdapter: ProviderAdapter = {
       );
     }
 
-    const sessions: NormalizedSessionRecord[] = [];
+    const records: NormalizedSessionRecord[] = [];
+    const parents = new Map<string, string>();
     for (const acc of collected.values()) {
+      if (acc.parentId !== undefined) parents.set(acc.sessionId, acc.parentId);
       const startedAtMs = acc.startedAtMs ?? acc.sessionTimestampMs;
       if (startedAtMs === null) {
         continue;
@@ -710,6 +724,7 @@ export const opencodeAdapter: ProviderAdapter = {
         startedAtMs,
         endedAtMs,
         activityTimestampsMs: acc.activityTimestampsMs,
+        trackRun: true,
         models: acc.models,
         tokenDefinitionApplied: "anthropic-split",
         behavior: {
@@ -720,11 +735,12 @@ export const opencodeAdapter: ProviderAdapter = {
       });
 
       if (record !== null) {
-        sessions.push(record);
+        records.push(record);
       }
     }
 
-    sessions.sort((a, b) =>
+    const sessionRuns = withSessionAncestors(records, parents);
+    const sessions = groupSessionRuns(sessionRuns).sort((a, b) =>
       a.startedAtUtc !== b.startedAtUtc
         ? a.startedAtUtc < b.startedAtUtc
           ? -1
@@ -738,6 +754,7 @@ export const opencodeAdapter: ProviderAdapter = {
 
     return {
       sessions,
+      sessionRuns,
       coverage: [
         deriveProviderCoverage({
           provider: "opencode",
