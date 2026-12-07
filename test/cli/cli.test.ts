@@ -87,6 +87,11 @@ describe("agentyear CLI E2E", () => {
     expect(providerIds.has("claude")).toBe(true);
     expect(providerIds.has("codex")).toBe(true);
     expect(providerIds.has("antigravity")).toBe(true);
+    expect(report.topTools).toEqual([
+      { name: "shell", calls: 5 },
+      { name: "edit", calls: 3 },
+      { name: "read", calls: 3 },
+    ]);
 
     // Privacy invariants: never leak raw filesystem paths, repo names, or raw hostname.
     expect(rawOutput).not.toContain(ctx.fixturesRoot);
@@ -108,6 +113,7 @@ describe("agentyear CLI E2E", () => {
     expect(output).toContain("agentyear 2026");
     expect(output).toContain("Output tokens");
     expect(output).toContain("Est. API value");
+    expect(output).toMatch(/Top tools:\s+shell \(5\), edit \(3\), read \(3\)/);
     expect(output).toContain("Coverage");
     expect(output).toContain("claude");
     expect(output).toContain("codex");

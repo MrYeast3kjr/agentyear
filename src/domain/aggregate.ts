@@ -19,6 +19,34 @@ const MS_PER_DAY = 86_400_000;
 const DEFAULT_TOP_TOOLS_LIMIT = 10;
 const TOP_UNPRICED_MODELS_LIMIT = 3;
 
+const CANONICAL_TOOL_NAMES: ReadonlyMap<string, string> = new Map([
+  ["bash", "shell"],
+  ["exec", "shell"],
+  ["exec_command", "shell"],
+  ["run_command", "shell"],
+  ["shell", "shell"],
+  ["read", "read"],
+  ["read_file", "read"],
+  ["view_file", "read"],
+  ["apply_patch", "edit"],
+  ["edit", "edit"],
+  ["edit_file", "edit"],
+  ["multiedit", "edit"],
+  ["replace_file_content", "edit"],
+  ["multi_replace_file_content", "edit"],
+  ["write", "write"],
+  ["write_file", "write"],
+  ["write_to_file", "write"],
+  ["glob", "search"],
+  ["grep", "search"],
+  ["grep_search", "search"],
+  ["search", "search"],
+  ["search_files", "search"],
+  ["find_by_name", "search"],
+  ["list_dir", "list"],
+  ["list_directory", "list"],
+]);
+
 export interface AggregateRecapOptions {
   readonly year: number;
   readonly hostTimeZone: string;
@@ -397,7 +425,8 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         session.behavior.toolCalls,
       )) {
         if (Number.isFinite(calls) && calls > 0) {
-          toolTotals.set(toolName, (toolTotals.get(toolName) ?? 0) + calls);
+          const name = CANONICAL_TOOL_NAMES.get(toolName.toLowerCase()) ?? toolName;
+          toolTotals.set(name, (toolTotals.get(name) ?? 0) + calls);
         }
       }
     }

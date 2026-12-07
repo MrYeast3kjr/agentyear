@@ -774,12 +774,10 @@ describe("aggregateRecap", () => {
       outputTokens: 500,
     });
 
-    // Tool totals: Bash=5, Read=5, Write=5, Grep=4, Edit=2, Glob=1 (ZeroTool ignored)
-    // Sorted by calls desc, name asc, sliced to topToolsLimit=3
     expect(report.topTools).toEqual([
-      { name: "Bash", calls: 5 },
-      { name: "Read", calls: 5 },
-      { name: "Write", calls: 5 },
+      { name: "read", calls: 5 },
+      { name: "search", calls: 5 },
+      { name: "shell", calls: 5 },
     ]);
   });
 
