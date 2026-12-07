@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(rootDir, "dist");
@@ -13,16 +13,43 @@ execFileSync(process.execPath, [tscBin, "-p", path.join(rootDir, "tsconfig.build
   stdio: "inherit",
 });
 
-const assets = [
-  ["src/pricing/rates.snapshot.json", "dist/pricing/rates.snapshot.json"],
-  ["src/studio/template.html", "dist/studio/template.html"],
-];
+const assets = [["src/pricing/rates.snapshot.json", "dist/pricing/rates.snapshot.json"]];
 
 for (const [srcRel, dstRel] of assets) {
   const dstPath = path.join(rootDir, dstRel);
   mkdirSync(path.dirname(dstPath), { recursive: true });
   copyFileSync(path.join(rootDir, srcRel), dstPath);
 }
+
+// The studio runs offline under a strict CSP, so the card fonts ship inside the template.
+const fonts = [
+  ["Geist", 400, "geist-sans/files/geist-sans-latin-400-normal.woff2"],
+  ["Geist", 500, "geist-sans/files/geist-sans-latin-500-normal.woff2"],
+  ["Geist", 600, "geist-sans/files/geist-sans-latin-600-normal.woff2"],
+  ["Geist Mono", 400, "geist-mono/files/geist-mono-latin-400-normal.woff2"],
+  ["Geist Mono", 500, "geist-mono/files/geist-mono-latin-500-normal.woff2"],
+  ["Instrument Serif", 400, "instrument-serif/files/instrument-serif-latin-400-normal.woff2"],
+].map(([family, weight, file]) => ({
+  family,
+  weight: String(weight),
+  data: readFileSync(path.join(rootDir, "node_modules", "@fontsource", file)).toString("base64"),
+}));
+const fontsMarker = /\/\*@fonts\*\/\[\]\/\*@end\*\//;
+const durationMarker = "/*@duration*/";
+const template = readFileSync(path.join(rootDir, "src/studio/template.html"), "utf8");
+if (!fontsMarker.test(template)) {
+  throw new Error("src/studio/template.html lost its /*@fonts*/[]/*@end*/ marker");
+}
+if (!template.includes(durationMarker)) {
+  throw new Error("src/studio/template.html lost its /*@duration*/ marker");
+}
+const { formatActiveDuration } = await import(pathToFileURL(path.join(distDir, "domain/duration.js")));
+mkdirSync(path.join(distDir, "studio"), { recursive: true });
+writeFileSync(
+  path.join(distDir, "studio/template.html"),
+  template.replace(fontsMarker, () => JSON.stringify(fonts))
+    .replace(durationMarker, () => formatActiveDuration.toString()),
+);
 
 // npm only marks bin targets executable on install; set it in dist so linked and packed builds run directly on POSIX.
 if (process.platform !== "win32") {
