@@ -1,8 +1,9 @@
-import { getLocalHour } from "./normalize.js";
+import { formatLocalDay, getLocalHour, MAX_TARGET_YEAR, MIN_TARGET_YEAR, parseUtcDayMs } from "./normalize.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
-import type { ActivitySpan, NormalizedSessionRecord, NormalizedTokens, SourceId } from "./types.js";
+import type { ActivitySpan, NormalizedSessionRecord, NormalizedTokens, ProviderId, SourceId } from "./types.js";
 
 const SESSION_IDLE_CUTOFF_MS = 30 * 60_000;
+const MS_PER_DAY = 86_400_000;
 
 export function activitySpansFromTimestamps(timestampsMs: readonly number[]): ActivitySpan[] {
   const spans: ActivitySpan[] = [];
@@ -202,6 +203,62 @@ function collectSessionFamilies(records: readonly NormalizedSessionRecord[], byY
 
 function hasUsage(record: NormalizedSessionRecord): boolean {
   return record.run === undefined || totalTokenCount(record.totals) > 0;
+}
+
+function activityDays(
+  session: NormalizedSessionRecord,
+  firstDayMs: number,
+  lastDayMs: number,
+): Set<string> {
+  const days = new Set<string>();
+  const spans = [...(session.run?.activitySpans ?? []), ...(session.run?.childActivitySpans ?? [])];
+  for (const [start, end] of spans) {
+    let startDayMs: number | null;
+    let endDayMs: number | null;
+    try {
+      startDayMs = parseUtcDayMs(formatLocalDay(new Date(start), session.hostTimeZone));
+      endDayMs = start === end ? startDayMs : parseUtcDayMs(formatLocalDay(new Date(end), session.hostTimeZone));
+    } catch {
+      continue;
+    }
+    if (startDayMs === null || endDayMs === null) continue;
+    // The UTC values label calendar dates. Stepping them avoids 23- or 25-hour local days.
+    const lastSpanDayMs = Math.min(endDayMs, lastDayMs);
+    for (let dayMs = Math.max(startDayMs, firstDayMs); dayMs <= lastSpanDayMs; dayMs += MS_PER_DAY) {
+      days.add(new Date(dayMs).toISOString().slice(0, 10));
+    }
+  }
+  if (spans.length === 0) {
+    const dayMs = parseUtcDayMs(session.localDay);
+    if (dayMs !== null && dayMs >= firstDayMs && dayMs <= lastDayMs) days.add(session.localDay);
+  }
+  return days;
+}
+
+/** Active session families per provider on each local calendar day. */
+export type ActivityByDay = ReadonlyMap<string, ReadonlyMap<ProviderId, number>>;
+
+export function collectActivityByDay(records: readonly NormalizedSessionRecord[], year?: number): ActivityByDay {
+  const firstDayMs = Date.UTC(year ?? MIN_TARGET_YEAR, 0, 1);
+  const lastDayMs = Date.UTC(year ?? MAX_TARGET_YEAR, 11, 31);
+  const byDay = new Map<string, Map<ProviderId, number>>();
+  for (const [, members] of collectSessionFamilies(records)) {
+    const usage = members.find(hasUsage);
+    if (usage === undefined) continue;
+    const days = new Set<string>();
+    for (const member of members) {
+      for (const day of activityDays(member, firstDayMs, lastDayMs)) days.add(day);
+    }
+    for (const day of days) {
+      let providers = byDay.get(day);
+      if (providers === undefined) {
+        providers = new Map();
+        byDay.set(day, providers);
+      }
+      providers.set(usage.provider, (providers.get(usage.provider) ?? 0) + 1);
+    }
+  }
+  return byDay;
 }
 
 export function groupSessionRuns(records: readonly NormalizedSessionRecord[]): GroupedSession[] {

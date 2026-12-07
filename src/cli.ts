@@ -10,8 +10,13 @@ import { listCheckedAdapterLocations } from "./adapters/locations.js";
 import { scanAllAdapters } from "./adapters/registry.js";
 import { startProgress } from "./terminal/progress.js";
 import { aggregateRecap } from "./domain/aggregate.js";
-import { hashWorkspacePath, parseUtcDayMs, resolveTargetYear } from "./domain/normalize.js";
-import { totalTokenCount } from "./domain/tokens.js";
+import {
+  hashWorkspacePath,
+  MAX_TARGET_YEAR as MAX_YEAR,
+  MIN_TARGET_YEAR as MIN_YEAR,
+  resolveTargetYear,
+} from "./domain/normalize.js";
+import { collectActivityByDay } from "./domain/sessionRuns.js";
 import {
   planKeepChanges,
   runKeep,
@@ -37,8 +42,6 @@ import {
 export { sanitizeWarning };
 
 const PACKAGE_JSON_URL = new URL("../package.json", import.meta.url);
-const MIN_YEAR = 2000;
-const MAX_YEAR = 2100;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
 const EXIT_CONFIRMATION_REQUIRED = 2;
 
@@ -307,16 +310,9 @@ async function findAvailableYears(options: {
   });
 
   const years = new Set<number>();
-  for (const session of allScanned.sessions) {
-    if (session.run !== undefined && totalTokenCount(session.totals) === 0) {
-      continue;
-    }
-    const utcMs = parseUtcDayMs(session.localDay);
-    if (utcMs === null) {
-      continue;
-    }
-    const year = new Date(utcMs).getUTCFullYear();
-    if (year >= MIN_YEAR && year <= MAX_YEAR && year !== options.excludeYear) {
+  for (const day of collectActivityByDay(allScanned.sessions).keys()) {
+    const year = Number(day.slice(0, 4));
+    if (year !== options.excludeYear) {
       years.add(year);
     }
   }
@@ -484,9 +480,8 @@ export async function runCli(
   const stopProgress = isTTY && !parsed.json ? startProgress(stderr) : () => {};
   let scanned: Awaited<ReturnType<typeof scanAllAdapters>>;
   try {
-    const ledgerSessions = await readLedgerSessions(agentyearHome, {
-      year: targetYear,
-    });
+    // Ledger files are keyed by start month, so an earlier file can contain activity in the recap year.
+    const ledgerSessions = await readLedgerSessions(agentyearHome);
     scanned = await scanAllAdapters({
       env,
       homeDir,
@@ -516,7 +511,7 @@ export async function runCli(
   writeWarnings(scanned.warnings, homeDir, stderr);
 
   const useColor = isTTY && !env["NO_COLOR"];
-  if (report.sessionCount === 0) {
+  if (report.activeDays === 0 && report.sessionCount === 0) {
     const [locations, availableYears] = await Promise.all([
       listCheckedAdapterLocations(env, homeDir, io?.platform),
       findAvailableYears({

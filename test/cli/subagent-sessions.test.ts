@@ -12,7 +12,7 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function fixture() {
+async function fixture(hostTimeZone = "UTC") {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "agentyear-subagents-"));
   tempDirs.push(homeDir);
   const codexHome = path.join(homeDir, "codex");
@@ -27,7 +27,7 @@ async function fixture() {
     expect(await runCli(args, {
       homeDir,
       env: { CODEX_HOME: codexHome, OPENCODE_DATA_DIR: openCodeHome, AGENTYEAR_HOME: agentyearHome },
-      hostTimeZone: "UTC",
+      hostTimeZone,
       now: new Date("2026-12-06T12:00:00Z"),
       stdout: (text) => { output += text; },
       stderr: () => {},
@@ -37,7 +37,7 @@ async function fixture() {
   }
   return {
     codexHome, openCodeHome, agentyearHome, rolloutDir, run,
-    recap: async (): Promise<RecapReport> => JSON.parse(await run(["--json"])),
+    recap: async (year = "2026"): Promise<RecapReport> => JSON.parse(await run(["--json", "--year", year])),
   };
 }
 
@@ -100,7 +100,7 @@ it("archives cache usage with native ancestry and reports both sources for a mix
   });
 });
 
-it("archives only the root row when children supply only ancestry or activity", async () => {
+it("counts the next day's child activity live and from the compacted ledger", async () => {
   const ctx = await fixture();
   const start = "2026-06-12T01:00:00Z";
   const root = {
@@ -112,13 +112,13 @@ it("archives only the root row when children supply only ancestry or activity", 
   await writeFile(path.join(ctx.rolloutDir, "metadata-only.jsonl"), child("metadata-only"));
   await writeFile(path.join(ctx.rolloutDir, "activity-only.jsonl"), [
     child("activity-only"),
-    line("2026-06-12T01:03:00Z", "response_item", { type: "reasoning" }),
-    line("2026-06-12T01:05:00Z", "response_item", { type: "reasoning" }),
+    line("2026-06-13T01:03:00Z", "response_item", { type: "reasoning" }),
+    line("2026-06-13T01:05:00Z", "response_item", { type: "reasoning" }),
   ].join("\n"));
 
   const expected = {
-    sessionCount: 1, totals: { outputTokens: 100 },
-    longestSession: { sessionId: "root", durationMs: 4 * 60_000 },
+    sessionCount: 1, totals: { outputTokens: 100 }, activeDays: 2, longestStreakDays: 2,
+    longestSession: { sessionId: "root", durationMs: 2 * 60_000 },
   };
   expect(await ctx.recap()).toMatchObject(expected);
   await ctx.run(["snapshot", "--quiet"]);
@@ -133,6 +133,105 @@ it("archives only the root row when children supply only ancestry or activity", 
   await ctx.run(["snapshot", "--quiet"]);
   await rm(path.join(ctx.rolloutDir, "root.jsonl"));
   expect(await ctx.recap()).toMatchObject({ ...expected, totals: { outputTokens: 101 } });
+});
+
+it("counts both sides of local midnight and preserves start-day output attribution", async () => {
+  const ctx = await fixture("America/Buenos_Aires");
+  await codexRun({
+    dir: ctx.rolloutDir, id: "midnight", model: "gpt-5-codex", output: 100,
+    source: "vscode", times: ["2026-05-01T02:55:00Z", "2026-05-01T02:55:00Z", "2026-05-01T03:05:00Z"],
+  });
+  const report = await ctx.recap();
+  expect(report).toMatchObject({
+    sessionCount: 1, activeDays: 2, longestStreakDays: 2,
+    dateSpan: { earliestDay: "2026-04-30", latestDay: "2026-05-01" },
+    peakDay: { localDay: "2026-04-30", outputTokens: 100 },
+  });
+  expect(report.monthlyOutputTokens.slice(3, 5)).toEqual([100, 0]);
+});
+
+it("bridges a streak from a midnight span to a legacy ledger day", async () => {
+  const ctx = await fixture();
+  const run = { dir: ctx.rolloutDir, model: "gpt-5-codex", output: 100, source: "vscode" };
+  await codexRun({
+    ...run, id: "legacy", times: ["2026-06-14T01:00:00Z", "2026-06-14T01:00:00Z"],
+  });
+  await ctx.run(["snapshot", "--quiet"]);
+  const host = (await readFile(path.join(ctx.agentyearHome, "host-id"), "utf8")).trim();
+  const ledger = path.join(ctx.agentyearHome, "ledger", "v1", host, "2026-06.jsonl");
+  const row = JSON.parse(await readFile(ledger, "utf8"));
+  delete row.run;
+  await writeFile(ledger, JSON.stringify(row) + "\n");
+  await rm(path.join(ctx.rolloutDir, "legacy.jsonl"));
+  expect(await ctx.recap()).toMatchObject({ activeDays: 1, dateSpan: { earliestDay: "2026-06-14" } });
+
+  await codexRun({
+    ...run, id: "bridge", times: ["2026-06-12T23:55:00Z", "2026-06-12T23:55:00Z", "2026-06-13T00:05:00Z"],
+  });
+  expect(await ctx.recap()).toMatchObject({ sessionCount: 2, activeDays: 3, longestStreakDays: 3 });
+
+  await Promise.all(Array.from({ length: 28 }, (_, index) => {
+    const time = new Date(Date.UTC(2026, 5, 15 + index, 12)).toISOString();
+    return codexRun({ ...run, id: `streak-${index}`, times: [time, time] });
+  }));
+  const evidence = (await ctx.recap()).persona.evidence;
+  if (evidence.kind !== "streak-grid") throw new Error("Missing streak grid");
+  expect(evidence.streakEndIndex - evidence.streakStartIndex + 1).toBe(31);
+  expect(evidence.dailyOutputTokens.slice(162, 165)).toEqual([100, null, 100]);
+  expect(evidence.dailyActive?.slice(162, 165)).toEqual([true, true, true]);
+});
+
+it("uses span days for multi-agent and weekend signals", async () => {
+  const ctx = await fixture();
+  for (const day of [12, 14, 15, 16, 17, 18, 19]) {
+    const crossesMidnight = day === 12 || day === 19;
+    const time = `2026-06-${day}T${crossesMidnight ? "23:55" : "12:00"}:00Z`;
+    await codexRun({
+      dir: ctx.rolloutDir, id: `codex-${day}`, model: "gpt-5-codex", output: 100, source: "vscode",
+      times: crossesMidnight ? [time, time, `2026-06-${day + 1}T00:05:00Z`] : [time, time],
+    });
+  }
+  const claudeDir = path.join(path.dirname(ctx.codexHome), ".claude", "projects", "fixture");
+  await mkdir(claudeDir, { recursive: true });
+  for (const day of [13, 14, 15, 17, 18]) {
+    const id = `claude-${day}`;
+    await writeFile(path.join(claudeDir, `${id}.jsonl`), JSON.stringify({
+      type: "assistant", sessionId: id, timestamp: `2026-06-${day}T12:00:00Z`,
+      message: { id, role: "assistant", model: "claude-sonnet-4-6", usage: { output_tokens: 100 } },
+    }));
+  }
+  const report = await ctx.recap();
+  expect(report).toMatchObject({ sessionCount: 12, activeDays: 9 });
+  expect(report.personaScores).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "multi-agent-conductor", value: 5 / 9 }),
+    expect.objectContaining({ id: "weekend-warrior", value: 3 / 9 }),
+  ]));
+  const evidence = report.persona.evidence;
+  if (evidence.kind !== "multi-agent-days") throw new Error("Missing multi-agent grid");
+  expect(evidence.dailyAgentCounts.slice(162, 171)).toEqual([1, 2, 2, 2, 1, 2, 2, 1, 1]);
+});
+
+it("counts archived New Year's activity only inside the recap year", async () => {
+  const ctx = await fixture();
+  await codexRun({
+    dir: ctx.rolloutDir, id: "new-year", model: "gpt-5-codex", output: 100,
+    source: "vscode", times: ["2025-12-31T23:55:00Z", "2025-12-31T23:55:00Z", "2026-01-01T00:05:00Z"],
+  });
+  await ctx.run(["snapshot", "--quiet", "--year", "2025"]);
+  await rm(path.join(ctx.rolloutDir, "new-year.jsonl"));
+  expect(await ctx.recap("2025")).toMatchObject({
+    sessionCount: 1, activeDays: 1, peakDay: { localDay: "2025-12-31" },
+    dateSpan: { earliestDay: "2025-12-31", latestDay: "2025-12-31" },
+  });
+  const nextYear = await ctx.recap("2026");
+  expect(nextYear).toMatchObject({
+    sessionCount: 0, activeDays: 1, totals: { outputTokens: 0 }, peakDay: null,
+    dateSpan: { earliestDay: "2026-01-01", latestDay: "2026-01-01" },
+  });
+  const evidence = nextYear.persona.evidence;
+  if (evidence.kind !== "day-grid") throw new Error("Missing day grid");
+  expect(evidence.dailyOutputTokens.slice(0, 2)).toEqual([null, null]);
+  expect(evidence.dailyActive?.slice(0, 2)).toEqual([true, false]);
 });
 
 it("dedupes old Codex ledger rows before grouping nested subagents and snapshots their ancestry", async () => {

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import type { NormalizedTokens, TokenDefinition } from "./types.js";
 
-const MIN_TARGET_YEAR = 2000;
-const MAX_TARGET_YEAR = 2100;
+export const MIN_TARGET_YEAR = 2000;
+export const MAX_TARGET_YEAR = 2100;
 
 export interface RawTokenUsage {
   readonly inputTokens?: number | null | undefined;

@@ -202,7 +202,7 @@ export function buildSessionRecord(
     provider: input.provider,
     source: input.source,
     sessionId: input.sessionId.trim(),
-    ...(input.trackRun ? { run: { ancestorIds: [], activitySpans } } : {}),
+    ...(input.trackRun || activitySpans.length > 0 ? { run: { ancestorIds: [], activitySpans } } : {}),
     workspaceHash: hashWorkspacePath(input.rawWorkspacePath),
     startedAtUtc,
     endedAtUtc,

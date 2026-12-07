@@ -1,5 +1,6 @@
 import { formatActiveDuration } from "./duration.js";
 import { getLocalHour } from "./normalize.js";
+import { collectActivityByDay, type ActivityByDay } from "./sessionRuns.js";
 import type {
   NormalizedSessionRecord,
   PersonaEvidence,
@@ -38,6 +39,7 @@ export interface DerivePersonasInput {
   readonly asOfLocalDay: string;
   /** Sessions already filtered to `year`. */
   readonly sessions: readonly NormalizedSessionRecord[];
+  readonly activityByDay?: ActivityByDay;
   /** Sorted by output share, descending. */
   readonly providers: readonly ProviderSummary[];
 }
@@ -56,10 +58,10 @@ interface PersonaSignals {
   readonly spanDays: number;
   readonly providers: readonly ProviderSummary[];
   readonly timedSessions: number;
-  readonly timedDays: number;
   readonly sessionsByHour: readonly number[];
   readonly activeDaysByWeekday: readonly number[];
   readonly dailyOutputTokens: readonly (number | null)[];
+  readonly dailyActive: readonly boolean[];
   readonly dailySessions: readonly number[];
   readonly dailyAgentCounts: readonly number[];
   readonly lastDayIndex: number;
@@ -124,7 +126,7 @@ function hourShare(s: PersonaSignals, hours: readonly number[]): number {
 }
 
 function measureHourShare(s: PersonaSignals, hours: readonly number[]): Measurement | null {
-  return s.timedSessions >= HOUR_RULE_MIN_SESSIONS && s.timedDays >= HOUR_RULE_MIN_DAYS
+  return s.timedSessions >= HOUR_RULE_MIN_SESSIONS && s.activeDays >= HOUR_RULE_MIN_DAYS
     ? { value: hourShare(s, hours), threshold: 0.35, full: 0.7 }
     : null;
 }
@@ -155,13 +157,14 @@ const PERSONA_RULES: readonly [PersonaPresentation, ...PersonaRule[]] = [
     title: "Daily Builder",
     accent: "#ecebe6",
     line: (s) =>
-      s.sessionCount === 0
+      s.activeDays === 0 && s.sessionCount === 0
         ? `No sessions recorded in ${s.year} yet.`
         : `${count(s.activeDays)} active ${s.activeDays === 1 ? "day" : "days"} and ${count(s.sessionCount)} ${s.sessionCount === 1 ? "session" : "sessions"} in ${s.year}.`,
     evidence: (s) => ({
       kind: "day-grid",
       year: s.year,
       dailyOutputTokens: s.dailyOutputTokens,
+      dailyActive: s.dailyActive,
       lastDayIndex: s.lastDayIndex,
     }),
   },
@@ -216,6 +219,7 @@ const PERSONA_RULES: readonly [PersonaPresentation, ...PersonaRule[]] = [
       kind: "streak-grid",
       year: s.year,
       dailyOutputTokens: s.dailyOutputTokens,
+      dailyActive: s.dailyActive,
       lastDayIndex: s.lastDayIndex,
       streakStartIndex: s.streak.start,
       streakEndIndex: s.streak.end,
@@ -343,25 +347,21 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
   const yearStartMs = Date.UTC(input.year, 0, 1);
   const daysInYear = (Date.UTC(input.year + 1, 0, 1) - yearStartMs) / MS_PER_DAY;
   const sessionsByHour = new Array<number>(24).fill(0);
-  const timedDays = new Set<number>();
   const dailyOutputTokens = new Array<number | null>(daysInYear).fill(null);
   const dailySessions = new Array<number>(daysInYear).fill(0);
-  const dailyProviders = Array.from({ length: daysInYear }, () => new Set<ProviderId>());
+  const dailyAgentCounts = new Array<number>(daysInYear).fill(0);
   const durationsMs: number[] = [];
   const modelOutputByProvider = new Map<ProviderId, Map<string, number>>();
 
   for (const session of input.sessions) {
     const dayIndex = Math.round((utcDayMs(session.localDay) - yearStartMs) / MS_PER_DAY);
     if (dayIndex >= 0 && dayIndex < daysInYear) {
-      dailySessions[dayIndex] = (dailySessions[dayIndex] ?? 0) + 1;
       dailyOutputTokens[dayIndex] = (dailyOutputTokens[dayIndex] ?? 0) + session.totals.outputTokens;
-      dailyProviders[dayIndex]!.add(session.provider);
     }
 
     try {
       const hour = getLocalHour(session.startedAtUtc, session.hostTimeZone);
       sessionsByHour[hour] = (sessionsByHour[hour] ?? 0) + 1;
-      if (dayIndex >= 0 && dayIndex < daysInYear) timedDays.add(dayIndex);
     } catch {
       // A malformed start time or zone still counts toward the non-hour personas.
     }
@@ -393,10 +393,17 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
   let multiAgentDays = 0;
   let firstDay = -1;
   let lastDay = -1;
+  const activityByDay = input.activityByDay ?? collectActivityByDay(input.sessions, input.year);
+  for (const [day, providers] of activityByDay) {
+    const index = (utcDayMs(day) - yearStartMs) / MS_PER_DAY;
+    if (!(index >= 0 && index < daysInYear)) continue;
+    dailyAgentCounts[index] = providers.size;
+    dailySessions[index] = [...providers.values()].reduce((sum, sessions) => sum + sessions, 0);
+  }
   dailySessions.forEach((sessions, index) => {
     if (sessions === 0) return;
     activeDays += 1;
-    if ((dailyProviders[index]?.size ?? 0) >= 2) {
+    if ((dailyAgentCounts[index] ?? 0) >= 2) {
       multiAgentDays += 1;
     }
     if (firstDay < 0) firstDay = index;
@@ -413,13 +420,13 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
     spanDays: firstDay < 0 ? 0 : lastDay - firstDay + 1,
     providers: input.providers,
     timedSessions: sessionsByHour.reduce((sum, sessions) => sum + sessions, 0),
-    timedDays: timedDays.size,
     lastDayIndex: Math.max(lastDay, lastDayIndex(input.asOfLocalDay, yearStartMs, daysInYear)),
     sessionsByHour,
     activeDaysByWeekday,
     dailyOutputTokens,
+    dailyActive: dailySessions.map((sessions) => sessions > 0),
     dailySessions,
-    dailyAgentCounts: dailyProviders.map((providers) => providers.size),
+    dailyAgentCounts,
     streak: longestRun(dailySessions),
     durationsMs,
     medianDurationMs,
