@@ -172,8 +172,9 @@ export type PersonaEvidence =
   | {
       readonly kind: "streak-grid";
       readonly year: number;
-      /** Output tokens per day, or null when there were no sessions. Index 0 = Jan 1. */
+      /** Output tokens attributed to session starts. Index 0 = Jan 1. */
       readonly dailyOutputTokens: readonly (number | null)[];
+      readonly dailyActive?: readonly boolean[];
       /** Days after this index have not happened yet. */
       readonly lastDayIndex: number;
       readonly streakStartIndex: number;
@@ -205,8 +206,9 @@ export type PersonaEvidence =
   | {
       readonly kind: "day-grid";
       readonly year: number;
-      /** Output tokens per day, or null when there were no sessions. Index 0 = Jan 1. */
+      /** Output tokens attributed to session starts. Index 0 = Jan 1. */
       readonly dailyOutputTokens: readonly (number | null)[];
+      readonly dailyActive?: readonly boolean[];
       /** Days after this index have not happened yet. */
       readonly lastDayIndex: number;
     };

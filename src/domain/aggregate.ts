@@ -1,6 +1,6 @@
 import { formatLocalDay, getLocalHour, parseUtcDayMs } from "./normalize.js";
 import { derivePersonas } from "./persona.js";
-import { groupSessionRuns } from "./sessionRuns.js";
+import { collectActivityByDay, groupSessionRuns } from "./sessionRuns.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
 import type {
   LongestSessionSummary,
@@ -256,6 +256,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     return utcMs !== null && new Date(utcMs).getUTCFullYear() === options.year;
   });
   const yearSessions = groupSessionRuns(yearRuns);
+  const activityByDay = collectActivityByDay(options.sessions, options.year);
 
   let totals: NormalizedTokens = EMPTY_TOKENS;
   let costSum = 0;
@@ -442,7 +443,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   const reportTotalTokens = totalTokenCount(totals);
   const outputShare = (outputTokens: number): number =>
     totals.outputTokens > 0 ? outputTokens / totals.outputTokens : 0;
-  const sortedUniqueDays = Array.from(dayBuckets.keys()).sort(compareStrings);
+  const sortedUniqueDays = Array.from(activityByDay.keys()).sort(compareStrings);
   const yearEndDay = `${String(options.year).padStart(4, "0")}-12-31`;
   const yearEndMs = parseUtcDayMs(yearEndDay);
   const derivedAsOfDay =
@@ -631,6 +632,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     year: options.year,
     asOfLocalDay: effectiveAsOfDay,
     sessions: yearSessions,
+    activityByDay,
     providers,
   });
 

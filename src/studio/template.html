@@ -498,8 +498,9 @@
         const days = multiAgent
           ? (Array.isArray(ev.dailyAgentCounts) ? ev.dailyAgentCounts : [])
           : (Array.isArray(ev.dailyOutputTokens) ? ev.dailyOutputTokens : []);
-        const lastActive = days.findLastIndex(function (v) { return multiAgent ? v > 0 : v !== null; });
-        const lastDayIndex = Math.max(ev.lastDayIndex, lastActive);
+        const active = multiAgent ? days.map(function (v) { return v > 0; })
+          : (ev.dailyActive || days.map(function (v) { return v !== null; }));
+        const lastDayIndex = Math.max(ev.lastDayIndex, active.lastIndexOf(true));
         const offset = (new Date(Date.UTC(ev.year, 0, 1)).getUTCDay() + 6) % 7;
         const cols = Math.ceil((offset + days.length) / 7);
         const cw = Math.min(s.cellMaxW, (w - s.cellGap * (cols - 1)) / cols);
@@ -517,7 +518,7 @@
           } else {
             const level = max > 0 && value > 0 ? 0.15 + 0.85 * Math.sqrt(value / max) : 0;
             if (streak && i >= ev.streakStartIndex && i <= ev.streakEndIndex) color = accent;
-            else if (value !== null) color = streak ? mix(C.text, C.cellBase, 0.1 + level * 0.3) : mix(accent, C.cellBase, 0.15 + level * 0.6);
+            else if (active[i]) color = streak ? mix(C.text, C.cellBase, 0.1 + level * 0.3) : mix(accent, C.cellBase, 0.15 + level * 0.6);
           }
           roundRect(ctx, cx, cy, cw, s.cellH, s.cellRadius, color);
         });
