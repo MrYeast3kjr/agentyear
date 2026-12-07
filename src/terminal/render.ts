@@ -162,7 +162,7 @@ export function renderTerminalSummary(
     );
     const models =
       modelNames.length > 0
-        ? ` Top models in those sessions: ${modelNames.join(", ")}`
+        ? ` Top models in ${count === 1 ? "that session" : "those sessions"}: ${modelNames.join(", ")}`
         : "";
     lines.push(style.dim(explanation + models));
   }

@@ -246,9 +246,6 @@ describe("agentyear CLI E2E", () => {
       );
       await writeFile(path.join(projects, `${id}.jsonl`), rows.join("\n"));
     };
-    await writeSession("excluded-1", ["unpriced-zeta", "unpriced-alpha"]);
-    await writeSession("excluded-2", ["unpriced-zeta", "unknown"]);
-    await writeSession("excluded-3", ["unpriced-zeta", "unpriced-alpha"]);
     await writeSession("excluded-4", ["unpriced-omega"]);
     const io = {
       ...ctx.io,
@@ -260,6 +257,15 @@ describe("agentyear CLI E2E", () => {
       },
     };
 
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    const singleOutput = ctx.getStdout();
+    expect(singleOutput).toContain(
+      "No USD estimate for 1 unpriced session. Top models in that session: unpriced-omega",
+    );
+
+    await writeSession("excluded-1", ["unpriced-zeta", "unpriced-alpha"]);
+    await writeSession("excluded-2", ["unpriced-zeta", "unknown"]);
+    await writeSession("excluded-3", ["unpriced-zeta", "unpriced-alpha"]);
     expect(await runCli(["--no-open"], io)).toBe(0);
     const unpricedOutput = ctx.getStdout();
     expect(unpricedOutput).toContain("No USD estimate for 4 unpriced sessions.");
