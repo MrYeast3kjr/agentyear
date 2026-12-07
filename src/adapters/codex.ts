@@ -276,6 +276,9 @@ export const codexAdapter: ProviderAdapter = {
 
         const entryType = readNonEmptyString(parsed.type);
         const payload = isRecord(parsed.payload) ? parsed.payload : null;
+        if (entryType === "event_msg" && payload?.type === "thread_settings_applied") {
+          continue;
+        }
         const entryTimestampMs = parseTimestampMs(parsed.timestamp);
         touchTimestamp(entryTimestampMs);
 

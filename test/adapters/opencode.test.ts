@@ -90,7 +90,7 @@ describe("opencodeAdapter", () => {
       // v1-only session: ses_v1_alpha
       db.prepare(
         "INSERT INTO session (id, directory, time_created, time_updated) VALUES (?, ?, ?, ?)",
-      ).run("ses_v1_alpha", v1Workspace, v1Start, v1End);
+      ).run("ses_v1_alpha", v1Workspace, v1Start, v2End);
 
       db.prepare(
         "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
@@ -176,7 +176,7 @@ describe("opencodeAdapter", () => {
       // v2 session: ses_v2_beta (multi-model: object model + string model)
       db.prepare(
         "INSERT INTO session_v2 (id, directory, time_created, time_updated) VALUES (?, ?, ?, ?)",
-      ).run("ses_v2_beta", v2Workspace, v2Start, v2End);
+      ).run("ses_v2_beta", v2Workspace, v1Start, v2End);
 
       const insertV2Msg = db.prepare(
         "INSERT INTO session_message (id, session_id, type, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)",
@@ -308,7 +308,7 @@ describe("opencodeAdapter", () => {
       JSON.stringify({
         id: "ses_legacy_delta",
         directory: legacyWorkspace,
-        time: { created: legacyStart, updated: legacyEnd },
+        time: { created: legacyStart, updated: v2End },
       }),
       "utf8",
     );
@@ -444,7 +444,10 @@ describe("opencodeAdapter", () => {
       outputTokens: 200,
       reasoningTokens: 50,
     });
-    expect(legacy.behavior?.toolCalls).toEqual({ glob: 1 });
+    expect(legacy.behavior).toMatchObject({
+      toolCalls: { glob: 1 },
+      durationMs: 8 * 60 * 1000,
+    });
 
     expect(result.coverage).toEqual([
       {
