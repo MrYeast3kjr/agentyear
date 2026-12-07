@@ -31,7 +31,7 @@ import {
 
 export { sanitizeWarning };
 
-const CLI_VERSION = "0.1.0";
+const PACKAGE_JSON_URL = new URL("../package.json", import.meta.url);
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
@@ -215,6 +215,15 @@ function waitForShutdown(serverClosed: Promise<void>): Promise<void> {
   });
 }
 
+async function readCliVersion(): Promise<string> {
+  const raw = await readFile(PACKAGE_JSON_URL, "utf8");
+  const pkg = JSON.parse(raw) as { readonly version?: unknown };
+  if (typeof pkg.version !== "string" || pkg.version.trim().length === 0) {
+    throw new Error("Invalid or missing version in package.json.");
+  }
+  return pkg.version.trim();
+}
+
 async function readExistingHostId(agentyearHome: string): Promise<string | null> {
   try {
     const raw = (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim();
@@ -343,7 +352,7 @@ export async function runCli(
   }
 
   if (parsed.version) {
-    stdout(`agentyear ${CLI_VERSION}\n`);
+    stdout(`agentyear ${await readCliVersion()}\n`);
     return 0;
   }
 

@@ -1,9 +1,22 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli, sanitizeWarning } from "../../src/cli.js";
 import type { RecapReport } from "../../src/domain/types.js";
+
+const PACKAGE_JSON_URL = new URL("../../package.json", import.meta.url);
+const BUILT_CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
+
+async function readPackageVersion(): Promise<string> {
+  const pkg = JSON.parse(await readFile(PACKAGE_JSON_URL, "utf8")) as {
+    readonly version: string;
+  };
+  return pkg.version;
+}
 
 const tempDirs: string[] = [];
 
@@ -350,9 +363,10 @@ describe("agentyear CLI E2E", () => {
     expect(helpCtx.getStdout()).toContain("Usage: agentyear");
     expect(helpCtx.getStderr()).toBe("");
 
+    const expectedVersion = `agentyear ${await readPackageVersion()}`;
     const versionCtx = await createFixtureIo();
     expect(await runCli(["--version"], versionCtx.io)).toBe(0);
-    expect(versionCtx.getStdout().trim()).toBe("agentyear 0.1.0");
+    expect(versionCtx.getStdout().trim()).toBe(expectedVersion);
     expect(versionCtx.getStderr()).toBe("");
 
     const invalidYearCtx = await createFixtureIo();
@@ -367,6 +381,20 @@ describe("agentyear CLI E2E", () => {
     expect(await runCli(["--bogus-flag"], unknownFlagCtx.io)).toBe(1);
     expect(unknownFlagCtx.getStderr().length).toBeGreaterThan(0);
   });
+
+  it.skipIf(!existsSync(BUILT_CLI))(
+    "prints the package.json version from the built CLI binary for --version",
+    async () => {
+      const expectedVersion = `agentyear ${await readPackageVersion()}`;
+      const result = spawnSync(process.execPath, [BUILT_CLI, "--version"], {
+        encoding: "utf8",
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout.trim()).toBe(expectedVersion);
+    },
+  );
 
   it("runs keep --dry-run, keep --yes --hook, snapshot --quiet, recovers pruned sessions from ledger, and reverts cleanly on --uninstall", async () => {
     const tempHome = await mkdtemp(path.join(os.tmpdir(), "agentyear-m4-cli-"));
