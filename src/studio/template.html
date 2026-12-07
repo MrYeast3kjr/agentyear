@@ -648,7 +648,6 @@
     .share-seg {
       height: 100%;
       border-radius: 999px;
-      min-width: 4px;
     }
 
     .provider-list {
@@ -1531,19 +1530,13 @@
             '<span class="token-cell-val">' + escapeHtml(fmtTokens(totals.outputTokens)) + '</span>' +
           '</div>';
 
-        const shareBarHtml = providers.length > 0
-          ? '<div class="share-bar">' +
-              providers
-                .map(function (p) {
-                  const pct = Math.max(2, Math.min(100, safeNum(p.share) * 100)).toFixed(1);
-                  return (
-                    '<div class="share-seg" style="width:' + pct + '%;background:' +
-                    providerColor(p.provider, state.theme) + '"></div>'
-                  );
-                })
-                .join("") +
-            '</div>'
-          : '<div class="share-bar"></div>';
+        const shareBarHtml = '<div class="share-bar">' +
+          providers
+            .filter(p => safeNum(p.share) > 0)
+            .map(p => '<div class="share-seg" style="flex:' + p.share + ';background:' +
+              providerColor(p.provider, state.theme) + '"></div>')
+            .join("") +
+          '</div>';
 
         const providerListHtml = providers.length > 0
           ? '<div class="provider-list">' +
@@ -1889,16 +1882,13 @@
           roundRectPath(x, y, w, h, h / 2);
           ctx.fillStyle = palette.surface2;
           ctx.fill();
-          if (providers.length === 0) return;
+          const segments = providers.filter(p => safeNum(p.share) > 0);
+          if (segments.length === 0) return;
           const gap = 3;
-          const usableW = Math.max(0, w - gap * Math.max(0, providers.length - 1));
+          const usableW = w - gap * (segments.length - 1);
           let sx = x;
-          for (let i = 0; i < providers.length; i++) {
-            const p = providers[i];
-            const remaining = x + w - sx;
-            if (remaining <= 0) break;
-            const rawW = Math.max(6, safeNum(p.share) * usableW);
-            const segW = i === providers.length - 1 ? Math.min(remaining, Math.max(6, rawW)) : Math.min(remaining, rawW);
+          for (const p of segments) {
+            const segW = p.share * usableW;
             roundRectPath(sx, y, segW, h, h / 2);
             ctx.fillStyle = providerColor(p.provider, state.theme);
             ctx.fill();

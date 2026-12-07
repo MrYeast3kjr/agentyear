@@ -114,10 +114,12 @@ describe("agentyear CLI E2E", () => {
     expect(output).toContain("Output tokens");
     expect(output).toContain("Est. API value");
     expect(output).toMatch(/Top tools:\s+shell \(5\), edit \(3\), read \(3\)/);
-    expect(output).toContain("Coverage");
-    expect(output).toContain("claude");
-    expect(output).toContain("codex");
-    expect(output).toContain("antigravity");
+    expect(output).toContain("Top model: gemini-4-neon-high (39.0%)");
+    expect(output).toContain("Coverage (share of output tokens)");
+    expect(output).toMatch(/^  antigravity\s+39\.0%/m);
+    expect(output).toMatch(/^  codex\s+27\.0%/m);
+    expect(output).toMatch(/^  claude\s+15\.9%/m);
+    expect(output).toMatch(/^  opencode\s+18\.0%/m);
     expect(output).toContain("npx agentyear keep");
     expect(output).not.toContain(ctx.fixturesRoot);
     expect(output).not.toContain("secret-repo");

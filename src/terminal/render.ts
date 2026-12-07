@@ -188,7 +188,7 @@ export function renderTerminalSummary(
   }
 
   lines.push("");
-  lines.push(style.bold("Coverage"));
+  lines.push(`${style.bold("Coverage")} ${style.dim("(share of output tokens)")}`);
 
   const providerShares = new Map<ProviderId, number>();
   for (const providerSummary of report.providers) {

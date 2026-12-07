@@ -72,6 +72,7 @@ export interface ModelSummary {
   readonly primaryProvider: ProviderId;
   readonly tokens: NormalizedTokens;
   readonly totalTokens: number;
+  /** Fraction of the report's output tokens. */
   readonly share: number;
   readonly sessionCount: number;
 }
@@ -80,6 +81,7 @@ export interface ProviderSummary {
   readonly provider: ProviderId;
   readonly tokens: NormalizedTokens;
   readonly totalTokens: number;
+  /** Fraction of the report's output tokens. */
   readonly share: number;
   readonly sessionCount: number;
   readonly costUsd: number | null;

@@ -639,7 +639,7 @@ describe("aggregateRecap", () => {
     expect(report.providers[0]).toMatchObject({
       provider: "codex",
       totalTokens: 7_500,
-      share: 7_500 / 14_000,
+      share: 1_500 / 3_500,
       sessionCount: 2,
       costUsd: 1.5,
       cacheSavingsUsd: 0.3,
@@ -647,7 +647,7 @@ describe("aggregateRecap", () => {
     expect(report.providers[1]).toMatchObject({
       provider: "claude",
       totalTokens: 6_500,
-      share: 6_500 / 14_000,
+      share: 2_000 / 3_500,
       sessionCount: 1,
       costUsd: 4.5,
       cacheSavingsUsd: 1.2,
@@ -662,7 +662,7 @@ describe("aggregateRecap", () => {
         primaryProvider: "codex",
         tokens: codexModelB,
         totalTokens: 6_000,
-        share: 6_000 / 14_000,
+        share: 1_000 / 3_500,
         sessionCount: 1,
       },
       {
@@ -670,7 +670,7 @@ describe("aggregateRecap", () => {
         primaryProvider: "claude",
         tokens: claudeModelA,
         totalTokens: 5_000,
-        share: 5_000 / 14_000,
+        share: 1_500 / 3_500,
         sessionCount: 1,
       },
       {
@@ -681,7 +681,7 @@ describe("aggregateRecap", () => {
           outputTokens: 1_000,
         }),
         totalTokens: 3_000,
-        share: 3_000 / 14_000,
+        share: 1_000 / 3_500,
         sessionCount: 2,
       },
     ]);

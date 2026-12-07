@@ -497,6 +497,8 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   }
 
   const reportTotalTokens = totalTokenCount(totals);
+  const outputShare = (outputTokens: number): number =>
+    totals.outputTokens > 0 ? outputTokens / totals.outputTokens : 0;
   const sortedUniqueDays = Array.from(dayBuckets.keys()).sort(compareStrings);
   const yearEndDay = `${String(options.year).padStart(4, "0")}-12-31`;
   const yearEndMs = parseUtcDayMs(yearEndDay);
@@ -602,7 +604,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         primaryProvider: primaryProvider!,
         tokens: acc.tokens,
         totalTokens: modelTotalTokens,
-        share: reportTotalTokens > 0 ? modelTotalTokens / reportTotalTokens : 0,
+        share: outputShare(acc.tokens.outputTokens),
         sessionCount: acc.sessionCount,
       };
     })
@@ -650,8 +652,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         provider,
         tokens: acc.tokens,
         totalTokens: providerTotalTokens,
-        share:
-          reportTotalTokens > 0 ? providerTotalTokens / reportTotalTokens : 0,
+        share: outputShare(acc.tokens.outputTokens),
         sessionCount: acc.sessionCount,
         costUsd: acc.hasCost ? acc.costUsd : null,
         cacheSavingsUsd: acc.hasCacheSavings ? acc.cacheSavingsUsd : null,
