@@ -92,6 +92,29 @@ describe("agentyear CLI E2E", () => {
       { name: "edit", calls: 3 },
       { name: "read", calls: 3 },
     ]);
+    expect(report.personaScores.map((entry) => entry.id)).toEqual([
+      "multi-agent-conductor",
+      "night-owl",
+      "early-bird",
+      "relentless-shipper",
+      "weekend-warrior",
+      "marathoner",
+      "sprinter",
+      "loyalist",
+    ]);
+    for (const entry of report.personaScores) {
+      expect(typeof entry.qualified).toBe("boolean");
+      if (entry.value !== undefined) {
+        expect(typeof entry.threshold).toBe("number");
+        expect(typeof entry.full).toBe("number");
+        expect(typeof entry.score).toBe("number");
+      }
+    }
+    const serializedScores = JSON.stringify(report.personaScores);
+    expect(serializedScores).not.toContain(ctx.fixturesRoot);
+    expect(serializedScores).not.toContain(ctx.io.homeDir);
+    expect(serializedScores).not.toContain("secret-repo");
+    expect(serializedScores).not.toContain("alpha-workspace");
 
     // Privacy invariants: never leak raw filesystem paths, repo names, or raw hostname.
     expect(rawOutput).not.toContain(ctx.fixturesRoot);

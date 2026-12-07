@@ -213,7 +213,7 @@ describe("studio loopback server E2E", () => {
     expect(payload).toEqual(report);
     expect(payload.persona).toMatchObject({
       id: "loyalist",
-      line: "Claude Code wrote 100% of your output.",
+      line: "claude-sonnet-4-5 wrote 100% of your output.",
       evidence: { kind: "agent-models", models: [{ model: "claude-sonnet-4-5", share: 1 }] },
     });
     expect(payload.alternatePersona).toBeNull();

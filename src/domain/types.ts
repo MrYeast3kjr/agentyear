@@ -193,6 +193,15 @@ export interface PersonaResult {
   readonly evidence: PersonaEvidence;
 }
 
+export interface PersonaScore {
+  readonly id: PersonaId;
+  readonly qualified: boolean;
+  readonly value?: number;
+  readonly threshold?: number;
+  readonly full?: number;
+  readonly score?: number;
+}
+
 export interface DateSpan {
   readonly earliestDay: string | null;
   readonly latestDay: string | null;
@@ -227,5 +236,6 @@ export interface RecapReport {
   readonly persona: PersonaResult;
   /** The runner-up qualifying persona, if any. */
   readonly alternatePersona: PersonaResult | null;
+  readonly personaScores: readonly PersonaScore[];
   readonly hasPartialCoverage: boolean;
 }

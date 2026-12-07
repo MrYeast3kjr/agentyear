@@ -607,7 +607,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     });
   }
 
-  const { persona, alternatePersona } = derivePersonas({
+  const { persona, alternatePersona, personaScores } = derivePersonas({
     year: options.year,
     asOfLocalDay: effectiveAsOfDay,
     sessions: yearSessions,
@@ -642,6 +642,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     coverage,
     persona,
     alternatePersona,
+    personaScores,
     hasPartialCoverage: coverage.some((entry) => entry.partial),
   };
 }
