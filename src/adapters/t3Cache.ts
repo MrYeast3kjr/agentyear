@@ -458,6 +458,7 @@ export const t3CacheAdapter: ProviderAdapter = {
           rawWorkspacePath: null,
           startedAtMs,
           endedAtMs,
+          activityTimestampsMs: rows.map((row) => row.tsMs),
           models: modelsMap,
           tokenDefinitionApplied: "anthropic-split",
           behavior: null,

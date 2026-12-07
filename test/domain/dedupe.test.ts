@@ -479,6 +479,38 @@ describe("mergeSessionRecords", () => {
       ),
     ).toBe(false);
 
+    // An earlier end is accepted only as the stale-end correction that adds
+    // active time, and never when it costs output tokens or precedence.
+    const correctedEnd = {
+      ...completeArchive,
+      endedAtUtc: "2026-04-10T10:20:00.000Z",
+      activeDurationMs: 20 * 60_000,
+    };
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "native", record: correctedEnd },
+      ),
+    ).toBe(true);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: correctedEnd },
+        { origin: "native", record: { ...correctedEnd } },
+      ),
+    ).toBe(false);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "native", record: { ...truncatedNative, activeDurationMs: 60_000 } },
+      ),
+    ).toBe(false);
+    expect(
+      shouldUpsertLedgerSession(
+        { origin: "ledger", record: completeArchive },
+        { origin: "t3-cache", record: correctedEnd },
+      ),
+    ).toBe(false);
+
     // Must not regress a complete t3-cache archive, but should upgrade on equal/better native scan
     const cachedArchive = makeSession({
       sessionId: "s-cache-archive",

@@ -148,12 +148,23 @@ export function renderTerminalSummary(
         `${style.dim("Cache savings:")} ${style.green(formatUsd(report.cacheSavingsUsd))}`,
       );
     }
-    if (report.unpricedSessionCount > 0) {
-      costParts.push(
-        style.dim(`(${formatInteger(report.unpricedSessionCount)} unpriced)`),
-      );
-    }
     lines.push(costParts.join("   "));
+  }
+  if (report.unpricedSessionCount > 0) {
+    const count = report.unpricedSessionCount;
+    const sessions = `${formatInteger(count)} unpriced ${count === 1 ? "session" : "sessions"}`;
+    const explanation =
+      report.costUsd === null
+        ? `No USD estimate for ${sessions}.`
+        : `USD estimate excludes ${sessions}.`;
+    const modelNames = report.topUnpricedModels.map((model) =>
+      model === "unknown" ? "unknown model" : model,
+    );
+    const models =
+      modelNames.length > 0
+        ? ` Top models in ${count === 1 ? "that session" : "those sessions"}: ${modelNames.join(", ")}`
+        : "";
+    lines.push(style.dim(explanation + models));
   }
 
   const behaviorParts: string[] = [];
@@ -180,7 +191,7 @@ export function renderTerminalSummary(
   }
 
   lines.push("");
-  lines.push(style.bold("Coverage"));
+  lines.push(`${style.bold("Coverage")} ${style.dim("(share of output tokens)")}`);
 
   const providerShares = new Map<ProviderId, number>();
   for (const providerSummary of report.providers) {

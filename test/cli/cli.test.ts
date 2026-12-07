@@ -87,6 +87,11 @@ describe("agentyear CLI E2E", () => {
     expect(providerIds.has("claude")).toBe(true);
     expect(providerIds.has("codex")).toBe(true);
     expect(providerIds.has("antigravity")).toBe(true);
+    expect(report.topTools).toEqual([
+      { name: "shell", calls: 5 },
+      { name: "edit", calls: 3 },
+      { name: "read", calls: 3 },
+    ]);
 
     // Privacy invariants: never leak raw filesystem paths, repo names, or raw hostname.
     expect(rawOutput).not.toContain(ctx.fixturesRoot);
@@ -108,10 +113,22 @@ describe("agentyear CLI E2E", () => {
     expect(output).toContain("agentyear 2026");
     expect(output).toContain("Output tokens");
     expect(output).toContain("Est. API value");
-    expect(output).toContain("Coverage");
-    expect(output).toContain("claude");
-    expect(output).toContain("codex");
-    expect(output).toContain("antigravity");
+    expect(output).toMatch(/Top tools:\s+shell \(5\), edit \(3\), read \(3\)/);
+    expect(output).toContain("Top model: gemini-4-neon-high (39.0%)");
+    expect(output).toContain("Coverage (share of output tokens)");
+    const coverageRows = output
+      .split("Coverage (share of output tokens)")[1]!
+      .split("\n")
+      .flatMap((line) => {
+        const row = /^  (\S+)\s+(\d+\.\d)%/.exec(line);
+        return row ? [`${row[1]} ${row[2]}%`] : [];
+      });
+    expect(coverageRows).toEqual([
+      "antigravity 39.0%",
+      "codex 27.0%",
+      "opencode 18.0%",
+      "claude 15.9%",
+    ]);
     expect(output).toContain("npx agentyear keep");
     expect(output).not.toContain(ctx.fixturesRoot);
     expect(output).not.toContain("secret-repo");
@@ -130,6 +147,138 @@ describe("agentyear CLI E2E", () => {
     const report = JSON.parse(ctx.getStdout()) as RecapReport;
     expect(report.year).toBe(2026);
     expect(report.sessionCount).toBeGreaterThanOrEqual(4);
+  });
+
+  it("reports active time for a resumed session and backfills its archived copy without repricing", async () => {
+    const ctx = await createFixtureIo();
+    const agentyearHome = path.join(ctx.io.homeDir, "agentyear");
+    const claudeDir = path.join(ctx.io.homeDir, "claude");
+    const projects = path.join(claudeDir, "projects", "fixture");
+    await mkdir(projects, { recursive: true });
+    const messages = [
+      "2026-06-01T12:00:00Z",
+      "2026-06-01T12:05:00Z",
+      "2026-06-15T12:00:00Z",
+      "2026-06-15T12:30:00Z",
+    ].map((timestamp, index) =>
+      JSON.stringify({
+        type: "assistant",
+        sessionId: "resumed",
+        timestamp,
+        message: {
+          id: `msg-${index}`,
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 100, output_tokens: 100 },
+        },
+      }),
+    );
+    await writeFile(path.join(projects, "resumed.jsonl"), messages.join("\n"));
+
+    const env = { AGENTYEAR_HOME: agentyearHome, CLAUDE_CONFIG_DIR: claudeDir };
+    const io = { ...ctx.io, env };
+    const ledgerOnlyIo = {
+      ...io,
+      env: { ...env, CLAUDE_CONFIG_DIR: path.join(ctx.io.homeDir, "empty-claude") },
+    };
+    const recap = async (recapIo: typeof io) => {
+      const offset = ctx.getStdout().length;
+      expect(await runCli(["--json"], recapIo)).toBe(0);
+      return JSON.parse(ctx.getStdout().slice(offset)) as RecapReport;
+    };
+
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    expect(ctx.getStdout()).toContain("Longest session: 35m (claude/claude-sonnet-4-6)");
+    const expectedLongest = {
+      sessionId: "resumed",
+      durationMs: 35 * 60_000,
+    };
+    expect((await recap(io)).longestSession).toMatchObject(expectedLongest);
+
+    expect(await runCli(["snapshot", "--quiet"], io)).toBe(0);
+    const hostId = (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim();
+    const ledgerFile = path.join(agentyearHome, "ledger", "v1", hostId, "2026-06.jsonl");
+    const legacy: Record<string, unknown> = JSON.parse(await readFile(ledgerFile, "utf8"));
+    const correctedEnd = legacy["endedAtUtc"];
+    expect(correctedEnd).toBe("2026-06-15T12:30:00.000Z");
+    // Pre-#11 archives could end at trailing metadata after the last message.
+    legacy["endedAtUtc"] = "2026-06-15T14:00:00.000Z";
+    delete legacy["activeDurationMs"];
+    legacy["costUsd"] = 2.5;
+    legacy["cacheSavingsUsd"] = 0.25;
+    legacy["pricingVersion"] = "archived-rates";
+    await writeFile(ledgerFile, JSON.stringify(legacy) + "\n");
+
+    expect(await recap(ledgerOnlyIo)).toMatchObject({
+      sessionCount: 1,
+      costUsd: 2.5,
+      longestSession: null,
+    });
+    expect(await runCli(["snapshot", "--quiet"], io)).toBe(0);
+    expect(await recap(ledgerOnlyIo)).toMatchObject({
+      sessionCount: 1,
+      costUsd: 2.5,
+      cacheSavingsUsd: 0.25,
+      longestSession: expectedLongest,
+    });
+    expect(JSON.parse(await readFile(ledgerFile, "utf8"))).toMatchObject({
+      endedAtUtc: correctedEnd,
+      activeDurationMs: 35 * 60_000,
+      pricingVersion: "archived-rates",
+    });
+  });
+
+  it("explains which sessions the USD estimate excludes and names their most common models", async () => {
+    const ctx = await createFixtureIo();
+    const projects = path.join(ctx.io.homeDir, "projects", "fixture");
+    await mkdir(projects, { recursive: true });
+    const writeSession = async (id: string, models: readonly string[]) => {
+      const rows = models.map((model, index) =>
+        JSON.stringify({
+          type: "assistant",
+          sessionId: id,
+          timestamp: "2026-06-15T18:00:05.000Z",
+          message: {
+            id: `msg-${index}`,
+            model,
+            usage: { input_tokens: 1000, output_tokens: 1000 },
+          },
+        }),
+      );
+      await writeFile(path.join(projects, `${id}.jsonl`), rows.join("\n"));
+    };
+    await writeSession("excluded-4", ["unpriced-omega"]);
+    const io = {
+      ...ctx.io,
+      env: {
+        CLAUDE_CONFIG_DIR: ctx.io.homeDir,
+        CODEX_HOME: path.join(ctx.io.homeDir, "empty-codex"),
+        ANTIGRAVITY_DATA_DIR: path.join(ctx.io.homeDir, "empty-antigravity"),
+        T3_HOME: path.join(ctx.io.homeDir, "empty-t3"),
+      },
+    };
+
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    const singleOutput = ctx.getStdout();
+    expect(singleOutput).toContain(
+      "No USD estimate for 1 unpriced session. Top models in that session: unpriced-omega",
+    );
+
+    await writeSession("excluded-1", ["unpriced-zeta", "unpriced-alpha"]);
+    await writeSession("excluded-2", ["unpriced-zeta", "unknown"]);
+    await writeSession("excluded-3", ["unpriced-zeta", "unpriced-alpha"]);
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    const unpricedOutput = ctx.getStdout();
+    expect(unpricedOutput).toContain("No USD estimate for 4 unpriced sessions.");
+
+    await writeSession("mixed", ["claude-sonnet-4-6", "unpriced-companion"]);
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    const output = ctx.getStdout().slice(unpricedOutput.length);
+    expect(output).toContain("Est. API value: $0.02");
+    expect(output).toContain(
+      "USD estimate excludes 4 unpriced sessions. Top models in those sessions: unpriced-zeta, unpriced-alpha, unknown model",
+    );
+    expect(output).not.toContain("unpriced-companion");
+    expect(output).not.toContain("unpriced-omega");
   });
 
   it("starts loopback studio server and opens URL when --no-open is not set", async () => {

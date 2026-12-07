@@ -40,6 +40,7 @@ interface ClaudeSessionAccumulator {
   rawWorkspacePath: string | null;
   startedAtMs: number;
   endedAtMs: number;
+  readonly activityTimestampsMs: number[];
   userMessageCount: number;
   readonly seenUserUuids: Set<string>;
   readonly userHourCounts: Record<number, number>;
@@ -209,6 +210,7 @@ function getOrCreateSession(
       rawWorkspacePath: null,
       startedAtMs: Number.POSITIVE_INFINITY,
       endedAtMs: Number.NEGATIVE_INFINITY,
+      activityTimestampsMs: [],
       userMessageCount: 0,
       seenUserUuids: new Set<string>(),
       userHourCounts: {},
@@ -228,6 +230,7 @@ function updateTimestampBounds(
   if (timestampMs === null) {
     return;
   }
+  session.activityTimestampsMs.push(timestampMs);
   if (timestampMs < session.startedAtMs) {
     session.startedAtMs = timestampMs;
   }
@@ -491,6 +494,7 @@ export const claudeAdapter: ProviderAdapter = {
         rawWorkspacePath: session.rawWorkspacePath,
         startedAtMs: session.startedAtMs,
         endedAtMs: session.endedAtMs,
+        activityTimestampsMs: session.activityTimestampsMs,
         models,
         tokenDefinitionApplied: "anthropic-split",
         behavior: {

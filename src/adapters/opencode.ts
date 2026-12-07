@@ -23,8 +23,10 @@ import {
 interface SessionAccumulator {
   readonly sessionId: string;
   rawWorkspacePath: string | null;
+  sessionTimestampMs: number | null;
   startedAtMs: number | null;
   endedAtMs: number | null;
+  readonly activityTimestampsMs: number[];
   readonly models: Record<string, NormalizedTokens>;
   readonly toolCalls: Record<string, number>;
   messageCount: number;
@@ -101,8 +103,10 @@ function getOrCreateAccumulator(
     acc = {
       sessionId,
       rawWorkspacePath: null,
+      sessionTimestampMs: null,
       startedAtMs: null,
       endedAtMs: null,
+      activityTimestampsMs: [],
       models: {},
       toolCalls: {},
       messageCount: 0,
@@ -118,6 +122,7 @@ function recordTimestamp(acc: SessionAccumulator, tsMs: number | null): void {
   if (tsMs === null) {
     return;
   }
+  acc.activityTimestampsMs.push(tsMs);
   if (acc.startedAtMs === null || tsMs < acc.startedAtMs) {
     acc.startedAtMs = tsMs;
   }
@@ -348,8 +353,8 @@ function readSqliteSchema(
       if (workspacePath !== null) {
         acc.rawWorkspacePath = workspacePath;
       }
-      recordTimestamp(acc, parseTimestampMs(row["time_created"]));
-      recordTimestamp(acc, parseTimestampMs(row["time_updated"]));
+      acc.sessionTimestampMs =
+        parseTimestampMs(row["time_created"]) ?? parseTimestampMs(row["time_updated"]);
     }
   }
 
@@ -576,8 +581,8 @@ async function scanLegacyStorage(
           acc.rawWorkspacePath = workspacePath;
         }
         const timeObj = isJsonRecord(parsed["time"]) ? parsed["time"] : null;
-        recordTimestamp(acc, parseTimestampMs(timeObj?.["created"]));
-        recordTimestamp(acc, parseTimestampMs(timeObj?.["updated"]));
+        acc.sessionTimestampMs =
+          parseTimestampMs(timeObj?.["created"]) ?? parseTimestampMs(timeObj?.["updated"]);
       } else if (category === "message") {
         const parentDirName = path.basename(path.dirname(filePath));
         const sessionId = firstNonEmptyString(
@@ -714,13 +719,15 @@ export const opencodeAdapter: ProviderAdapter = {
 
     const sessions: NormalizedSessionRecord[] = [];
     for (const acc of collected.values()) {
-      if (acc.startedAtMs === null || acc.endedAtMs === null) {
+      const startedAtMs = acc.startedAtMs ?? acc.sessionTimestampMs;
+      if (startedAtMs === null) {
         continue;
       }
+      const endedAtMs = acc.endedAtMs ?? startedAtMs;
       if (
         !isWithinWindow(
-          acc.startedAtMs,
-          acc.endedAtMs,
+          startedAtMs,
+          endedAtMs,
           options.sinceUtcMs,
           options.untilUtcMs,
         )
@@ -735,8 +742,9 @@ export const opencodeAdapter: ProviderAdapter = {
         source: "opencode",
         sessionId: acc.sessionId,
         rawWorkspacePath: acc.rawWorkspacePath,
-        startedAtMs: acc.startedAtMs,
-        endedAtMs: acc.endedAtMs,
+        startedAtMs,
+        endedAtMs,
+        activityTimestampsMs: acc.activityTimestampsMs,
         models: acc.models,
         tokenDefinitionApplied: "anthropic-split",
         behavior: {

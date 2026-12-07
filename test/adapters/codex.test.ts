@@ -119,6 +119,7 @@ describe("codexAdapter", () => {
       expect(session.costUsd).not.toBeNull();
       expect(session.cacheSavingsUsd).not.toBeNull();
 
+      expect(session.activeDurationMs).toBe(1_019_000);
       expect(session.behavior).toEqual({
         toolCalls: {
           exec_command: 2,

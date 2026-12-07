@@ -27,6 +27,7 @@ export interface NormalizedTokens {
 
 export interface BehavioralSignals {
   readonly toolCalls: Readonly<Record<string, number>>;
+  /** Elapsed span retained for v1 ledger compatibility. */
   readonly durationMs: number | null;
   readonly messageCount: number;
   readonly peakLocalHour: number;
@@ -46,6 +47,8 @@ export interface NormalizedSessionRecord {
   readonly workspaceHash: string | null;
   readonly startedAtUtc: string;
   readonly endedAtUtc: string;
+  /** Omitted for legacy rows and sessions with fewer than two activity timestamps. */
+  readonly activeDurationMs?: number;
   readonly localDay: string;
   readonly primaryModel: string;
   readonly models: Readonly<Record<string, NormalizedTokens>>;
@@ -72,6 +75,7 @@ export interface ModelSummary {
   readonly primaryProvider: ProviderId;
   readonly tokens: NormalizedTokens;
   readonly totalTokens: number;
+  /** Fraction of the report's output tokens. */
   readonly share: number;
   readonly sessionCount: number;
 }
@@ -80,6 +84,7 @@ export interface ProviderSummary {
   readonly provider: ProviderId;
   readonly tokens: NormalizedTokens;
   readonly totalTokens: number;
+  /** Fraction of the report's output tokens. */
   readonly share: number;
   readonly sessionCount: number;
   readonly costUsd: number | null;
@@ -137,6 +142,7 @@ export interface RecapReport {
   readonly costUsd: number | null;
   readonly cacheSavingsUsd: number | null;
   readonly unpricedSessionCount: number;
+  readonly topUnpricedModels: readonly string[];
   readonly sessionCount: number;
   readonly activeDays: number;
   readonly longestStreakDays: number;

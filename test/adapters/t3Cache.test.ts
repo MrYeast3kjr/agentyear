@@ -100,6 +100,7 @@ describe("t3CacheAdapter.scan", () => {
       localDay: "2026-09-10",
       startedAtUtc: "2026-09-10T10:00:05.000Z",
       endedAtUtc: "2026-09-10T10:01:40.000Z",
+      activeDurationMs: 95_000,
       primaryModel: "claude-sonnet-4-5-20250929",
       totals: {
         uncachedInputTokens: 17,
@@ -164,6 +165,7 @@ describe("t3CacheAdapter.scan", () => {
         reasoningTokens: 150,
       },
     });
+    expect(opencodeSession?.activeDurationMs).toBeUndefined();
 
     // Hard privacy invariant: zero raw paths or repo names from cache file keys leak anywhere
     const serialized = JSON.stringify(result);

@@ -52,8 +52,9 @@ function createSampleReport(): RecapReport {
         costUsd: 0.42,
         cacheSavingsUsd: 0.18,
         pricingVersion: "litellm-2026-12-06",
+        activeDurationMs: 1_200_000,
         behavior: {
-          toolCalls: { Read: 5, Bash: 3 },
+          toolCalls: { Read: 5, Bash: 3, CustomProbe: 1 },
           durationMs: 2_700_000,
           messageCount: 12,
           peakLocalHour: 14,
@@ -121,6 +122,12 @@ describe("studio loopback server E2E", () => {
     expect(apiRes.headers.get("cache-control")).toBe("no-store");
     const payload = (await apiRes.json()) as RecapReport;
     expect(payload).toEqual(report);
+    expect(payload.longestSession?.durationMs).toBe(1_200_000);
+    expect(payload.topTools).toEqual([
+      { name: "read", calls: 5 },
+      { name: "shell", calls: 3 },
+      { name: "CustomProbe", calls: 1 },
+    ]);
 
     const missingRes = await fetch(`${handle.url}/missing`);
     expect(missingRes.status).toBe(404);

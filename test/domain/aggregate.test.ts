@@ -36,6 +36,7 @@ interface SessionOverrides {
   readonly totals?: NormalizedTokens;
   readonly costUsd?: number | null;
   readonly cacheSavingsUsd?: number | null;
+  readonly activeDurationMs?: number;
   readonly behavior?: BehavioralSignals | null;
 }
 
@@ -63,6 +64,9 @@ function makeSession(overrides: SessionOverrides = {}): NormalizedSessionRecord 
     workspaceHash: "abc123",
     startedAtUtc: `${localDay}T12:00:00.000Z`,
     endedAtUtc: `${localDay}T12:30:00.000Z`,
+    ...(overrides.activeDurationMs === undefined
+      ? {}
+      : { activeDurationMs: overrides.activeDurationMs }),
     localDay,
     primaryModel,
     models: overrides.models ?? { [primaryModel]: totals },
@@ -396,6 +400,7 @@ describe("aggregateRecap", () => {
       costUsd: null,
       cacheSavingsUsd: null,
       unpricedSessionCount: 0,
+      topUnpricedModels: [],
       sessionCount: 0,
       activeDays: 0,
       longestStreakDays: 0,
@@ -630,46 +635,48 @@ describe("aggregateRecap", () => {
       sessionCount: 1,
     });
 
-    // Providers sorted by totalTokens desc: codex (7500) then claude (6500)
-    expect(report.providers.map((p) => p.provider)).toEqual([
-      "codex",
-      "claude",
+    // Total tokens favor codex (7500 vs 6500) but output favors claude (2000 vs
+    // 1500). Rankings follow output because `share` is output share.
+    expect(report.providers.map((p) => [p.provider, p.share])).toEqual([
+      ["claude", 2_000 / 3_500],
+      ["codex", 1_500 / 3_500],
     ]);
     expect(report.providers[0]).toMatchObject({
-      provider: "codex",
-      totalTokens: 7_500,
-      share: 7_500 / 14_000,
-      sessionCount: 2,
-      costUsd: 1.5,
-      cacheSavingsUsd: 0.3,
-    });
-    expect(report.providers[1]).toMatchObject({
       provider: "claude",
       totalTokens: 6_500,
-      share: 6_500 / 14_000,
       sessionCount: 1,
       costUsd: 4.5,
       cacheSavingsUsd: 1.2,
     });
+    expect(report.providers[1]).toMatchObject({
+      provider: "codex",
+      totalTokens: 7_500,
+      sessionCount: 2,
+      costUsd: 1.5,
+      cacheSavingsUsd: 0.3,
+    });
 
-    // Models sorted by totalTokens desc: gpt-5-codex (6000), claude-sonnet-4-5 (5000), shared-model (3000)
-    // shared-model tied at 1500 each between claude and codex -> alphabetical tie-break picks "claude"
-    expect(report.topModel?.model).toBe("gpt-5-codex");
+    // gpt-5-codex has the most total tokens (6000) but claude-sonnet-4-5 has the
+    // most output (1500), so it is the top model. gpt-5-codex and shared-model
+    // tie on output (1000) and break on total tokens (6000 vs 3000).
+    // shared-model is tied at 1500 tokens between claude and codex, so the
+    // alphabetical tie-break picks "claude" as its primary provider.
+    expect(report.topModel?.model).toBe("claude-sonnet-4-5");
     expect(report.models).toEqual([
-      {
-        model: "gpt-5-codex",
-        primaryProvider: "codex",
-        tokens: codexModelB,
-        totalTokens: 6_000,
-        share: 6_000 / 14_000,
-        sessionCount: 1,
-      },
       {
         model: "claude-sonnet-4-5",
         primaryProvider: "claude",
         tokens: claudeModelA,
         totalTokens: 5_000,
-        share: 5_000 / 14_000,
+        share: 1_500 / 3_500,
+        sessionCount: 1,
+      },
+      {
+        model: "gpt-5-codex",
+        primaryProvider: "codex",
+        tokens: codexModelB,
+        totalTokens: 6_000,
+        share: 1_000 / 3_500,
         sessionCount: 1,
       },
       {
@@ -680,7 +687,7 @@ describe("aggregateRecap", () => {
           outputTokens: 1_000,
         }),
         totalTokens: 3_000,
-        share: 3_000 / 14_000,
+        share: 1_000 / 3_500,
         sessionCount: 2,
       },
     ]);
@@ -728,6 +735,7 @@ describe("aggregateRecap", () => {
           sessionId: "s-b",
           localDay: "2026-03-01",
           totals: makeTokens({ outputTokens: 500 }),
+          activeDurationMs: 60_000,
           behavior: {
             toolCalls: { Bash: 5, Read: 4, Edit: 2, Grep: 4 },
             durationMs: 60_000,
@@ -739,6 +747,7 @@ describe("aggregateRecap", () => {
           sessionId: "s-a",
           localDay: "2026-03-02",
           totals: makeTokens({ outputTokens: 500 }),
+          activeDurationMs: 60_000,
           behavior: {
             toolCalls: { Read: 1, Write: 5, ZeroTool: 0 },
             durationMs: 60_000,
@@ -750,6 +759,7 @@ describe("aggregateRecap", () => {
           sessionId: "s-zero-dur",
           localDay: "2026-03-03",
           totals: makeTokens({ outputTokens: 9_999 }),
+          activeDurationMs: 0,
           behavior: {
             toolCalls: { Glob: 1 },
             durationMs: 0,
@@ -773,12 +783,10 @@ describe("aggregateRecap", () => {
       outputTokens: 500,
     });
 
-    // Tool totals: Bash=5, Read=5, Write=5, Grep=4, Edit=2, Glob=1 (ZeroTool ignored)
-    // Sorted by calls desc, name asc, sliced to topToolsLimit=3
     expect(report.topTools).toEqual([
-      { name: "Bash", calls: 5 },
-      { name: "Read", calls: 5 },
-      { name: "Write", calls: 5 },
+      { name: "read", calls: 5 },
+      { name: "search", calls: 5 },
+      { name: "shell", calls: 5 },
     ]);
   });
 

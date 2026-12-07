@@ -260,6 +260,7 @@ async function parseSessionFiles(
 ): Promise<NormalizedSessionRecord | null> {
   let startedAtMs: number | null = null;
   let endedAtMs: number | null = null;
+  const activityTimestampsMs: number[] = [];
   let messageCount = 0;
   let rawWorkspacePath: string | null = null;
   let lastSeenModel: string | null = null;
@@ -314,6 +315,7 @@ async function parseSessionFiles(
         parsed["created_at"] ?? parsed["createdAt"] ?? parsed["timestamp"],
       );
       if (timestampMs !== null) {
+        activityTimestampsMs.push(timestampMs);
         if (startedAtMs === null || timestampMs < startedAtMs) {
           startedAtMs = timestampMs;
         }
@@ -436,6 +438,7 @@ async function parseSessionFiles(
     rawWorkspacePath,
     startedAtMs,
     endedAtMs,
+    activityTimestampsMs,
     models,
     tokenDefinitionApplied: "anthropic-split",
     behavior: {

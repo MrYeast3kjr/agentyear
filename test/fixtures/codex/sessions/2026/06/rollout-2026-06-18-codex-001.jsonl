@@ -16,3 +16,4 @@
 {"timestamp":"2026-06-18T22:18:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"Fix applied."}}
 {"timestamp":"2026-06-18T22:20:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Great, summarize."}]}}
 {"timestamp":"2026-06-18T22:30:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"All green."}}
+{"timestamp":"2026-07-22T02:24:00.000Z","type":"event_msg","payload":{"type":"thread_settings_applied"}}

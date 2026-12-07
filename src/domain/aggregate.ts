@@ -17,6 +17,35 @@ import type {
 
 const MS_PER_DAY = 86_400_000;
 const DEFAULT_TOP_TOOLS_LIMIT = 10;
+const TOP_UNPRICED_MODELS_LIMIT = 3;
+
+const CANONICAL_TOOL_NAMES: ReadonlyMap<string, string> = new Map([
+  ["bash", "shell"],
+  ["exec", "shell"],
+  ["exec_command", "shell"],
+  ["run_command", "shell"],
+  ["shell", "shell"],
+  ["read", "read"],
+  ["read_file", "read"],
+  ["view_file", "read"],
+  ["apply_patch", "edit"],
+  ["edit", "edit"],
+  ["edit_file", "edit"],
+  ["multiedit", "edit"],
+  ["replace_file_content", "edit"],
+  ["multi_replace_file_content", "edit"],
+  ["write", "write"],
+  ["write_file", "write"],
+  ["write_to_file", "write"],
+  ["glob", "search"],
+  ["grep", "search"],
+  ["grep_search", "search"],
+  ["search", "search"],
+  ["search_files", "search"],
+  ["find_by_name", "search"],
+  ["list_dir", "list"],
+  ["list_directory", "list"],
+]);
 
 export interface AggregateRecapOptions {
   readonly year: number;
@@ -44,6 +73,18 @@ export interface DeriveArchetypeInput {
 
 function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// `share` is output share, so rankings must follow output tokens or the first
+// row (topModel, studio accent) can show a smaller percentage than the second.
+function compareByOutputShare(
+  a: { readonly tokens: NormalizedTokens; readonly totalTokens: number },
+  b: { readonly tokens: NormalizedTokens; readonly totalTokens: number },
+): number {
+  return (
+    b.tokens.outputTokens - a.tokens.outputTokens ||
+    b.totalTokens - a.totalTokens
+  );
 }
 
 function parseUtcDayMs(day: string): number | null {
@@ -297,6 +338,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   let cacheSavingsSum = 0;
   let hasCacheSavings = false;
   let unpricedSessionCount = 0;
+  const unpricedModelSessions = new Map<string, number>();
 
   const monthlyTokens = new Array<number>(12).fill(0);
   const monthlyOutputTokens = new Array<number>(12).fill(0);
@@ -318,6 +360,12 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
       hasCost = true;
     } else {
       unpricedSessionCount += 1;
+      for (const model of Object.keys(session.models)) {
+        unpricedModelSessions.set(
+          model,
+          (unpricedModelSessions.get(model) ?? 0) + 1,
+        );
+      }
     }
 
     if (
@@ -360,37 +408,38 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         hasBehaviorHour = true;
       }
 
-      const durationMs = session.behavior.durationMs;
-      if (durationMs !== null && Number.isFinite(durationMs) && durationMs > 0) {
-        const candidate: LongestSessionSummary = {
-          sessionId: session.sessionId,
-          provider: session.provider,
-          primaryModel: session.primaryModel,
-          localDay: session.localDay,
-          durationMs,
-          outputTokens: session.totals.outputTokens,
-        };
-
-        if (
-          longestSession === null ||
-          candidate.durationMs > longestSession.durationMs ||
-          (candidate.durationMs === longestSession.durationMs &&
-            (candidate.outputTokens > longestSession.outputTokens ||
-              (candidate.outputTokens === longestSession.outputTokens &&
-                (candidate.sessionId < longestSession.sessionId ||
-                  (candidate.sessionId === longestSession.sessionId &&
-                    candidate.provider < longestSession.provider)))))
-        ) {
-          longestSession = candidate;
-        }
-      }
-
       for (const [toolName, calls] of Object.entries(
         session.behavior.toolCalls,
       )) {
         if (Number.isFinite(calls) && calls > 0) {
-          toolTotals.set(toolName, (toolTotals.get(toolName) ?? 0) + calls);
+          const name = CANONICAL_TOOL_NAMES.get(toolName.toLowerCase()) ?? toolName;
+          toolTotals.set(name, (toolTotals.get(name) ?? 0) + calls);
         }
+      }
+    }
+
+    const durationMs = session.activeDurationMs;
+    if (durationMs !== undefined && durationMs > 0 && Number.isFinite(durationMs)) {
+      const candidate: LongestSessionSummary = {
+        sessionId: session.sessionId,
+        provider: session.provider,
+        primaryModel: session.primaryModel,
+        localDay: session.localDay,
+        durationMs,
+        outputTokens: session.totals.outputTokens,
+      };
+
+      if (
+        longestSession === null ||
+        candidate.durationMs > longestSession.durationMs ||
+        (candidate.durationMs === longestSession.durationMs &&
+          (candidate.outputTokens > longestSession.outputTokens ||
+            (candidate.outputTokens === longestSession.outputTokens &&
+              (candidate.sessionId < longestSession.sessionId ||
+                (candidate.sessionId === longestSession.sessionId &&
+                  candidate.provider < longestSession.provider)))))
+      ) {
+        longestSession = candidate;
       }
     }
 
@@ -460,6 +509,8 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   }
 
   const reportTotalTokens = totalTokenCount(totals);
+  const outputShare = (outputTokens: number): number =>
+    totals.outputTokens > 0 ? outputTokens / totals.outputTokens : 0;
   const sortedUniqueDays = Array.from(dayBuckets.keys()).sort(compareStrings);
   const yearEndDay = `${String(options.year).padStart(4, "0")}-12-31`;
   const yearEndMs = parseUtcDayMs(yearEndDay);
@@ -536,6 +587,13 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     )
     .slice(0, topToolsLimit);
 
+  const topUnpricedModels = Array.from(unpricedModelSessions)
+    .sort(([modelA, countA], [modelB, countB]) =>
+      countB - countA || compareStrings(modelA, modelB),
+    )
+    .slice(0, TOP_UNPRICED_MODELS_LIMIT)
+    .map(([model]) => model);
+
   const models: ModelSummary[] = Array.from(modelBuckets.entries())
     .map(([model, acc]) => {
       const modelTotalTokens = totalTokenCount(acc.tokens);
@@ -558,14 +616,13 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         primaryProvider: primaryProvider!,
         tokens: acc.tokens,
         totalTokens: modelTotalTokens,
-        share: reportTotalTokens > 0 ? modelTotalTokens / reportTotalTokens : 0,
+        share: outputShare(acc.tokens.outputTokens),
         sessionCount: acc.sessionCount,
       };
     })
-    .sort((a, b) =>
-      b.totalTokens !== a.totalTokens
-        ? b.totalTokens - a.totalTokens
-        : compareStrings(a.model, b.model),
+    .sort(
+      (a, b) =>
+        compareByOutputShare(a, b) || compareStrings(a.model, b.model),
     );
 
   const adapterCoverageByProvider = new Map<
@@ -606,18 +663,16 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         provider,
         tokens: acc.tokens,
         totalTokens: providerTotalTokens,
-        share:
-          reportTotalTokens > 0 ? providerTotalTokens / reportTotalTokens : 0,
+        share: outputShare(acc.tokens.outputTokens),
         sessionCount: acc.sessionCount,
         costUsd: acc.hasCost ? acc.costUsd : null,
         cacheSavingsUsd: acc.hasCacheSavings ? acc.cacheSavingsUsd : null,
         coverage: providerCoverage,
       };
     })
-    .sort((a, b) =>
-      b.totalTokens !== a.totalTokens
-        ? b.totalTokens - a.totalTokens
-        : compareStrings(a.provider, b.provider),
+    .sort(
+      (a, b) =>
+        compareByOutputShare(a, b) || compareStrings(a.provider, b.provider),
     );
 
   const coverage: ProviderCoverage[] = providers.map((p) => p.coverage);
@@ -663,6 +718,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     costUsd: hasCost ? costSum : null,
     cacheSavingsUsd: hasCacheSavings ? cacheSavingsSum : null,
     unpricedSessionCount,
+    topUnpricedModels,
     sessionCount: yearSessions.length,
     activeDays: sortedUniqueDays.length,
     longestStreakDays,

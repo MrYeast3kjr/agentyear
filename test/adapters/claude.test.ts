@@ -121,6 +121,7 @@ describe("claudeAdapter", () => {
       expect(session.cacheSavingsUsd).not.toBeNull();
 
       // Behavioral signals
+      expect(session.activeDurationMs).toBe(920_000);
       expect(session.behavior).toEqual({
         toolCalls: {
           Read: 1,
