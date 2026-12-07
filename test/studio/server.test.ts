@@ -96,7 +96,11 @@ describe("studio loopback server E2E", () => {
   it.skipIf(!existsSync(builtTemplate))("ships a self-contained studio with valid scripts and embedded fonts", async () => {
     const html = await readFile(builtTemplate, "utf8");
     expect(html).not.toMatch(/\/\*@(fonts|duration)\*\//);
-    expect(html).not.toMatch(/https?:\/\//i);
+    const externalUrls = [...html.matchAll(/https?:\/\/[^\s"'<>]+/gi)].map(([url]) => url);
+    expect(externalUrls.sort()).toEqual([
+      "https://github.com/ValenFelizia/agentyear",
+      "https://x.com/intent/post",
+    ]);
     expect(html).not.toMatch(/\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
 
     const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(([, code]) => code ?? "");
@@ -118,6 +122,60 @@ describe("studio loopback server E2E", () => {
     const result: unknown = new Script(`${formatter}\n[formatActiveDuration(21_599_999), formatActiveDuration(21_600_000)]`)
       .runInNewContext();
     expect(result).toEqual(["5h 59m", "6h"]);
+  });
+
+  it("builds a cost-free X share intent from the served studio template and recap payload", async () => {
+    const report = createSampleReport();
+    expect(report.costUsd).toBeGreaterThan(0);
+
+    const handle = await startStudioServer({ report });
+    handles.push(handle);
+
+    const [htmlRes, apiRes] = await Promise.all([
+      fetch(`${handle.url}/`),
+      fetch(`${handle.url}/api/recap.json`),
+    ]);
+    expect(htmlRes.status).toBe(200);
+    expect(apiRes.status).toBe(200);
+
+    const html = await htmlRes.text();
+    const payload = (await apiRes.json()) as RecapReport;
+    expect(html).toContain(">Share on X</button>");
+
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(([, code]) => code ?? "");
+    const shareScript = scripts.find((code) => code.includes("function buildXShareUrl("));
+    expect(shareScript).toBeDefined();
+
+    const rawUrl = new Script(`${shareScript}\nbuildXShareUrl(report, report.persona)`)
+      .runInNewContext({ URL, report: payload }) as string;
+    const shareUrl = new URL(rawUrl);
+    expect(`${shareUrl.origin}${shareUrl.pathname}`).toBe("https://x.com/intent/post");
+    expect(shareUrl.searchParams.get("url")).toBe("https://github.com/ValenFelizia/agentyear");
+
+    const text = shareUrl.searchParams.get("text") ?? "";
+    expect(text).toContain(String(payload.year));
+    expect(text).toContain(payload.persona.title);
+    expect(text).toContain("2.4K output tokens");
+    expect(text).toContain("npx agentyear");
+    expect(text).not.toContain("$");
+    expect(text).not.toContain("abcd1234ef567890");
+    expect(text).not.toContain("sess-1");
+
+    const altUrl = new URL(
+      new Script(`${shareScript}\nbuildXShareUrl(report, persona)`).runInNewContext({
+        URL,
+        report: {
+          ...payload,
+          totals: { ...payload.totals, outputTokens: 1_200_000_000 },
+        },
+        persona: { ...payload.persona, title: "Multi-Agent Conductor" },
+      }) as string,
+    );
+    const altText = altUrl.searchParams.get("text") ?? "";
+    expect(altText).toContain("Multi-Agent Conductor");
+    expect(altText).toContain("1.20B output tokens");
+    expect(altText).toContain("npx agentyear");
+    expect(altText).not.toContain("$");
   });
 
   it("serves studio HTML and exact RecapReport JSON on 127.0.0.1 with no-store headers, 404/405 handling, and clean shutdown", async () => {
