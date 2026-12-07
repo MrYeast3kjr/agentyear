@@ -470,6 +470,8 @@ export const codexAdapter: ProviderAdapter = {
           provider: "codex",
           source: "codex",
           sessions,
+          partial: warnings.length > 0,
+          partialReason: "Skipped malformed transcript data",
         }),
       ],
       warnings,

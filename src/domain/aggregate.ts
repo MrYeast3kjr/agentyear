@@ -229,10 +229,59 @@ interface ProviderAccumulator {
   sources: Set<SourceId>;
 }
 
+interface PartialAccumulator {
+  partial: boolean;
+  reasons: string[];
+}
+
 interface AdapterCoverageAccumulator {
   sources: Set<SourceId>;
-  partial: boolean;
-  partialReasons: string[];
+  native: PartialAccumulator;
+  t3Cache: PartialAccumulator;
+}
+
+function isT3CacheCoverage(cov: ProviderCoverage): boolean {
+  return cov.sources.length > 0 && cov.sources.every((s) => s === "t3-cache");
+}
+
+function addPartial(target: PartialAccumulator, cov: ProviderCoverage): void {
+  if (!cov.partial) {
+    return;
+  }
+  target.partial = true;
+  if (
+    cov.partialReason !== null &&
+    cov.partialReason.length > 0 &&
+    !target.reasons.includes(cov.partialReason)
+  ) {
+    target.reasons.push(cov.partialReason);
+  }
+}
+
+// Native partial flags always apply. The T3 cache's partial flag only applies
+// when the cache actually contributed sessions to that provider; otherwise a
+// cache that merely knows about a provider would mark it partial falsely.
+function resolvePartial(
+  adapterCov: AdapterCoverageAccumulator | undefined,
+  t3CacheContributed: boolean,
+): { partial: boolean; partialReason: string | null } {
+  if (!adapterCov) {
+    return { partial: false, partialReason: null };
+  }
+  const reasons = [...adapterCov.native.reasons];
+  let partial = adapterCov.native.partial;
+  if (t3CacheContributed && adapterCov.t3Cache.partial) {
+    partial = true;
+    for (const reason of adapterCov.t3Cache.reasons) {
+      if (!reasons.includes(reason)) {
+        reasons.push(reason);
+      }
+    }
+  }
+  return {
+    partial,
+    partialReason: partial && reasons.length > 0 ? reasons.join("; ") : null,
+  };
 }
 
 export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
@@ -528,24 +577,15 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     if (!acc) {
       acc = {
         sources: new Set<SourceId>(),
-        partial: false,
-        partialReasons: [],
+        native: { partial: false, reasons: [] },
+        t3Cache: { partial: false, reasons: [] },
       };
       adapterCoverageByProvider.set(cov.provider, acc);
     }
     for (const source of cov.sources) {
       acc.sources.add(source);
     }
-    if (cov.partial) {
-      acc.partial = true;
-      if (
-        cov.partialReason !== null &&
-        cov.partialReason.length > 0 &&
-        !acc.partialReasons.includes(cov.partialReason)
-      ) {
-        acc.partialReasons.push(cov.partialReason);
-      }
-    }
+    addPartial(isT3CacheCoverage(cov) ? acc.t3Cache : acc.native, cov);
   }
 
   const providers: ProviderSummary[] = Array.from(providerBuckets.entries())
@@ -559,11 +599,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         sessionCount: acc.sessionCount,
         earliestDay: acc.earliestDay,
         latestDay: acc.latestDay,
-        partial: adapterCov?.partial ?? false,
-        partialReason:
-          adapterCov && adapterCov.partialReasons.length > 0
-            ? adapterCov.partialReasons.join("; ")
-            : null,
+        ...resolvePartial(adapterCov, acc.sources.has("t3-cache")),
       };
 
       return {
@@ -585,8 +621,15 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     );
 
   const coverage: ProviderCoverage[] = providers.map((p) => p.coverage);
-  const extraCoverageProviders = Array.from(adapterCoverageByProvider.keys())
-    .filter((provider) => !providerBuckets.has(provider))
+  // Providers with no sessions this year keep their coverage entry only when a
+  // native adapter reported it; a T3-cache-only entry carries no information.
+  const extraCoverageProviders = Array.from(adapterCoverageByProvider.entries())
+    .filter(
+      ([provider, adapterCov]) =>
+        !providerBuckets.has(provider) &&
+        Array.from(adapterCov.sources).some((source) => source !== "t3-cache"),
+    )
+    .map(([provider]) => provider)
     .sort(compareStrings);
 
   for (const provider of extraCoverageProviders) {
@@ -597,11 +640,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
       sessionCount: 0,
       earliestDay: null,
       latestDay: null,
-      partial: adapterCov.partial,
-      partialReason:
-        adapterCov.partialReasons.length > 0
-          ? adapterCov.partialReasons.join("; ")
-          : null,
+      ...resolvePartial(adapterCov, false),
     });
   }
 

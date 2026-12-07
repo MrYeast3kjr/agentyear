@@ -946,4 +946,79 @@ describe("aggregateRecap", () => {
     const claudeSummary = report.providers.find((p) => p.provider === "claude");
     expect(claudeSummary?.coverage).toEqual(claudeCov);
   });
+
+  it("only applies T3-cache partial flags to providers the cache actually contributed sessions to", () => {
+    const report = aggregateRecap({
+      year: 2026,
+      hostTimeZone: "UTC",
+      coverage: [
+        {
+          provider: "claude",
+          sources: ["t3-cache"],
+          sessionCount: 1,
+          earliestDay: "2026-09-10",
+          latestDay: "2026-09-10",
+          partial: true,
+          partialReason: "T3 cache coverage starts 2026-09-05",
+        },
+        {
+          provider: "codex",
+          sources: ["t3-cache"],
+          sessionCount: 0,
+          earliestDay: null,
+          latestDay: null,
+          partial: true,
+          partialReason: "T3 cache coverage starts 2026-10-01",
+        },
+        {
+          provider: "codex",
+          sources: ["codex"],
+          sessionCount: 1,
+          earliestDay: "2026-06-05",
+          latestDay: "2026-06-05",
+          partial: false,
+          partialReason: null,
+        },
+        {
+          provider: "antigravity",
+          sources: ["t3-cache"],
+          sessionCount: 0,
+          earliestDay: null,
+          latestDay: null,
+          partial: true,
+          partialReason: "T3 cache coverage starts 2026-10-01",
+        },
+      ],
+      sessions: [
+        makeSession({
+          provider: "claude",
+          source: "t3-cache",
+          sessionId: "c-cache",
+          localDay: "2026-09-10",
+          behavior: null,
+        }),
+        makeSession({
+          provider: "codex",
+          source: "codex",
+          sessionId: "x-native",
+          localDay: "2026-06-05",
+        }),
+      ],
+    });
+
+    // Cache contributed claude sessions, so its partial flag stands.
+    expect(report.coverage.find((c) => c.provider === "claude")).toMatchObject({
+      partial: true,
+      partialReason: "T3 cache coverage starts 2026-09-05",
+    });
+    // Codex sessions came only from the native adapter: no false partial.
+    expect(report.coverage.find((c) => c.provider === "codex")).toMatchObject({
+      sources: ["codex"],
+      partial: false,
+      partialReason: null,
+    });
+    // A cache-only, session-less provider does not appear at all.
+    expect(report.coverage.find((c) => c.provider === "antigravity")).toBeUndefined();
+    expect(report.hasPartialCoverage).toBe(true);
+  });
 });

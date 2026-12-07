@@ -44,7 +44,7 @@ const USAGE_TEXT = [
   "Keep options:",
   "      --dry-run      Show planned changes without modifying any files",
   "      --yes          Apply planned settings changes without interactive prompt",
-  "      --hook         Also install opt-in Claude Code Stop hook for snapshots",
+  "      --hook         Also install opt-in Claude Code SessionEnd hook for snapshots",
   "      --uninstall    Revert settings and remove hook without deleting the ledger",
   "",
   "Snapshot options:",
@@ -228,6 +228,45 @@ async function promptInteractiveConfirm(question: string): Promise<boolean> {
   }
 }
 
+const MAX_PRINTED_WARNINGS = 20;
+// Quoted strings containing a path separator (covers paths with spaces).
+const QUOTED_PATH_PATTERN = /(["'`])[^"'`\r\n]*[\\/][^"'`\r\n]*\1/g;
+// Unquoted absolute paths: drive letter, UNC, home-relative, or POSIX root.
+const BARE_PATH_PATTERN =
+  /(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|(?<![\w.:~-])\/)[^\s"'`]*/g;
+
+/** Strips filesystem paths (and the home directory) from scanner warnings. */
+export function sanitizeWarning(warning: string, homeDir: string): string {
+  let text = warning;
+  if (homeDir.length > 1) {
+    for (const variant of new Set([homeDir, homeDir.replaceAll("\\", "/")])) {
+      text = text.split(variant).join("~");
+    }
+  }
+  return text
+    .replace(QUOTED_PATH_PATTERN, "$1<path>$1")
+    .replace(BARE_PATH_PATTERN, "<path>");
+}
+
+function writeWarnings(
+  warnings: readonly string[],
+  homeDir: string,
+  stderr: (text: string) => void,
+): void {
+  if (warnings.length === 0) {
+    return;
+  }
+  const lines = warnings
+    .slice(0, MAX_PRINTED_WARNINGS)
+    .map((warning) => `agentyear: warning: ${sanitizeWarning(warning, homeDir)}`);
+  if (warnings.length > MAX_PRINTED_WARNINGS) {
+    lines.push(
+      `agentyear: warning: ...and ${warnings.length - MAX_PRINTED_WARNINGS} more`,
+    );
+  }
+  stderr(`${lines.join("\n")}\n`);
+}
+
 function formatPlannedChanges(changes: readonly PlannedFileChange[]): string {
   if (changes.length === 0) {
     return "No external settings changes needed.\n";
@@ -293,6 +332,7 @@ export async function runCli(
       now,
     });
     if (!parsed.quiet) {
+      writeWarnings(result.warnings, homeDir, stderr);
       const { added, updated, skipped } = result.upsertResult;
       stdout(
         `Snapshot complete: +${added} added, ~${updated} updated, ${skipped} unchanged.\n`,
@@ -360,6 +400,9 @@ export async function runCli(
       now,
     });
     const snap = result.snapshot;
+    if (snap && snap.warnings.length > 0) {
+      writeWarnings(snap.warnings, homeDir, stderr);
+    }
     stdout(
       `Applied ${result.appliedChanges.length} settings change(s). ` +
         `Ledger snapshot: +${snap?.upsertResult.added ?? 0} added, ` +
@@ -411,6 +454,8 @@ export async function runCli(
     stdout(`${JSON.stringify(report, null, 2)}\n`);
     return 0;
   }
+
+  writeWarnings(scanned.warnings, homeDir, stderr);
 
   const useColor = isTTY && !env["NO_COLOR"];
   stdout(`${renderTerminalSummary(report, { color: useColor })}\n`);

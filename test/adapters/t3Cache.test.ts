@@ -244,7 +244,9 @@ describe("t3CacheAdapter.scan", () => {
     expect(corruptResult.sessions).toEqual([]);
     expect(corruptResult.coverage).toEqual([]);
     expect(corruptResult.warnings).toHaveLength(1);
-    expect(corruptResult.warnings[0]).toContain("usage-scan-cache-v20.json");
+    expect(corruptResult.warnings).toEqual([
+      'Skipped corrupt T3 cache JSON file "usage-scan-cache-v20.json".',
+    ]);
 
     // Partial corruption inside an otherwise valid JSON cache
     const partialDir = await makeTempDir("agentyear-t3-partial-");
@@ -282,6 +284,30 @@ describe("t3CacheAdapter.scan", () => {
     expect(partialResult.sessions).toHaveLength(1);
     expect(partialResult.sessions[0]?.sessionId).toBe("valid-sess");
     expect(partialResult.warnings).toHaveLength(2);
+    expect(partialResult.coverage).toEqual([
+      expect.objectContaining({
+        provider: "claude",
+        partial: true,
+        partialReason: "Skipped malformed T3 cache data",
+      }),
+    ]);
     expect(JSON.stringify(partialResult)).not.toContain("private-name");
+  });
+
+  it("does not report phantom coverage for providers whose cache coverage starts after the window", async () => {
+    const result = await t3CacheAdapter.scan({
+      roots: [FIXTURE_USERDATA],
+      sinceUtcMs: Date.UTC(2025, 0, 1, 0, 0, 0, 0),
+      untilUtcMs: Date.UTC(2025, 11, 31, 23, 59, 59, 999),
+      hostId: "host-test-1",
+      hostTimeZone: "UTC",
+    });
+
+    // Only providers with sessions in the 2025 window get coverage; the
+    // antigravity coveredSince (2026-10-01) must not surface as a phantom entry.
+    const providersWithSessions = [...new Set(result.sessions.map((s) => s.provider))];
+    expect(providersWithSessions).not.toContain("antigravity");
+    expect(result.coverage.map((c) => c.provider)).toEqual(providersWithSessions);
+    expect(result.coverage.every((c) => c.sessionCount > 0)).toBe(true);
   });
 });

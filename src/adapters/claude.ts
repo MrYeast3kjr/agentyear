@@ -519,6 +519,9 @@ export const claudeAdapter: ProviderAdapter = {
           provider: "claude",
           source: "claude",
           sessions,
+          ...(warnings.length > 0
+            ? { partial: true, partialReason: "Skipped malformed transcript data" }
+            : {}),
         }),
       ],
       warnings,

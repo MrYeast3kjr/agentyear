@@ -1,5 +1,15 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import {
   mergeSessionRecords,
@@ -22,6 +32,8 @@ import {
 const MONTHLY_LEDGER_FILE_PATTERN = /^\d{4}-\d{2}\.jsonl$/;
 const MONTH_KEY_PATTERN = /^\d{4}-\d{2}$/;
 const SAFE_HOST_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+const LOCK_TIMEOUT_MS = 5_000;
+const LOCK_STALE_MS = 30_000;
 
 const PROVIDER_ID_SET: ReadonlySet<string> = new Set(PROVIDER_IDS);
 const SOURCE_ID_SET: ReadonlySet<string> = new Set<SourceId>([
@@ -292,8 +304,21 @@ export async function atomicWriteFile(
   }
 }
 
-function parseJsonlRecords(raw: string): NormalizedSessionRecord[] {
+function errorCode(error: unknown): unknown {
+  return typeof error === "object" && error !== null && "code" in error
+    ? error.code
+    : undefined;
+}
+
+interface ParsedMonthlyFile {
+  readonly records: NormalizedSessionRecord[];
+  /** Non-empty lines this version cannot interpret (corrupt or future schema), kept verbatim. */
+  readonly preservedLines: string[];
+}
+
+function parseJsonlRecords(raw: string): ParsedMonthlyFile {
   const records: NormalizedSessionRecord[] = [];
+  const preservedLines: string[] = [];
   const lines = raw.split(/\r?\n/);
   for (const line of lines) {
     const trimmed = line.trim();
@@ -304,33 +329,120 @@ function parseJsonlRecords(raw: string): NormalizedSessionRecord[] {
     try {
       parsed = JSON.parse(trimmed);
     } catch {
+      preservedLines.push(line);
       continue;
     }
     if (isNormalizedSessionRecord(parsed)) {
       records.push(parsed);
+    } else {
+      preservedLines.push(line);
     }
   }
-  return records;
+  return { records, preservedLines };
 }
 
-async function readMonthlyFile(
-  filePath: string,
-): Promise<NormalizedSessionRecord[]> {
+async function readMonthlyFile(filePath: string): Promise<ParsedMonthlyFile> {
   let raw: string;
   try {
     raw = await readFile(filePath, "utf8");
   } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "ENOENT"
-    ) {
-      return [];
+    if (errorCode(error) === "ENOENT") {
+      return { records: [], preservedLines: [] };
     }
     throw error;
   }
   return parseJsonlRecords(raw);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Cross-process advisory lock: exclusive-create `lockPath` holding a unique
+ * owner token, retry with jittered backoff until the deadline, and break locks
+ * whose holder died more than LOCK_STALE_MS ago. Release only unlinks the
+ * lockfile while it still holds our token, so a holder whose lock was broken
+ * never deletes the lock a newer holder now owns.
+ */
+export async function withFileLock<T>(
+  lockPath: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const lockToken = `${process.pid}:${randomUUID()}`;
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  let delayMs = 10;
+  for (;;) {
+    let acquired = false;
+    try {
+      const handle = await open(lockPath, "wx");
+      try {
+        await handle.writeFile(lockToken, "utf8");
+      } catch (error) {
+        await handle.close().catch(() => {});
+        await unlink(lockPath).catch(() => {});
+        throw error;
+      }
+      await handle.close();
+      acquired = true;
+    } catch (error) {
+      const code = errorCode(error);
+      // Windows reports EPERM while another process is deleting the lockfile.
+      if (code !== "EEXIST" && code !== "EPERM") {
+        throw error;
+      }
+    }
+    if (acquired) {
+      break;
+    }
+
+    let retryNow = false;
+    try {
+      const lockStat = await stat(lockPath);
+      if (Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
+        const stalePath = `${lockPath}.stale-${process.pid}-${randomUUID()}`;
+        try {
+          await rename(lockPath, stalePath);
+          await unlink(stalePath).catch(() => {});
+          retryNow = true;
+        } catch {
+          // Another contender already renamed or removed the stale lock.
+        }
+      }
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") {
+        retryNow = true;
+      }
+    }
+
+    if (Date.now() >= deadline) {
+      throw new Error(
+        "Timed out waiting for an agentyear lock; another agentyear process may be running.",
+      );
+    }
+    if (!retryNow) {
+      const remaining = deadline - Date.now();
+      const waitMs = Math.min(remaining, delayMs + Math.random() * delayMs);
+      if (waitMs > 0) {
+        await sleep(waitMs);
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          "Timed out waiting for an agentyear lock; another agentyear process may be running.",
+        );
+      }
+      delayMs = Math.min(delayMs * 2, 200);
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    const current = await readFile(lockPath, "utf8").catch(() => null);
+    if (current === lockToken) {
+      await unlink(lockPath).catch(() => {});
+    }
+  }
 }
 
 export function resolveAgentyearHome(
@@ -344,29 +456,38 @@ export function resolveAgentyearHome(
   return path.join(homeDir, ".agentyear");
 }
 
-export async function getOrCreateHostId(agentyearHome: string): Promise<string> {
-  const hostIdPath = path.join(agentyearHome, "host-id");
-
+async function readHostId(hostIdPath: string): Promise<string | null> {
   try {
     const existing = (await readFile(hostIdPath, "utf8")).trim();
-    if (existing.length > 0) {
-      return existing;
-    }
+    return existing.length > 0 ? existing : null;
   } catch (error) {
-    const isNotFound =
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "ENOENT";
-    if (!isNotFound) {
-      throw error;
+    if (errorCode(error) === "ENOENT") {
+      return null;
     }
+    throw error;
+  }
+}
+
+export async function getOrCreateHostId(agentyearHome: string): Promise<string> {
+  const hostIdPath = path.join(agentyearHome, "host-id");
+  const existing = await readHostId(hostIdPath);
+  if (existing !== null) {
+    return existing;
   }
 
-  const hostId = randomUUID();
   await mkdir(agentyearHome, { recursive: true });
-  await atomicWriteFile(hostIdPath, `${hostId}\n`);
-  return hostId;
+  return withFileLock(`${hostIdPath}.lock`, async () => {
+    // Another process may have published the id while we waited for the lock.
+    const published = await readHostId(hostIdPath);
+    if (published !== null) {
+      return published;
+    }
+    // Missing or empty (left by a crash): publish a fresh id atomically.
+    const hostId = randomUUID();
+    await atomicWriteFile(hostIdPath, `${hostId}
+`);
+    return hostId;
+  });
 }
 
 export async function readLedgerSessions(
@@ -418,7 +539,7 @@ export async function readLedgerSessions(
 
       const filePath = path.join(hostDir, monthEntry.name);
       try {
-        const records = await readMonthlyFile(filePath);
+        const { records } = await readMonthlyFile(filePath);
         collected.push(...records);
       } catch {
         continue;
@@ -431,6 +552,28 @@ export async function readLedgerSessions(
   }
 
   return mergeSessionRecords([{ origin: "ledger", sessions: collected }]);
+}
+
+/**
+ * An update that leaves token usage unchanged (a later endedAtUtc, newly
+ * captured behavior) must not silently reprice an archived session.
+ */
+function preserveHistoricalPricing(
+  existing: NormalizedSessionRecord,
+  next: NormalizedSessionRecord,
+): NormalizedSessionRecord {
+  if (
+    !isDeepStrictEqual(existing.totals, next.totals) ||
+    !isDeepStrictEqual(existing.models, next.models)
+  ) {
+    return next;
+  }
+  return {
+    ...next,
+    costUsd: existing.costUsd,
+    cacheSavingsUsd: existing.cacheSavingsUsd,
+    pricingVersion: existing.pricingVersion,
+  };
 }
 
 export async function upsertLedgerSessions(
@@ -491,53 +634,65 @@ export async function upsertLedgerSessions(
     }
 
     const filePath = path.join(hostDir, `${group.monthKey}.jsonl`);
-    const existingRecords = await readMonthlyFile(filePath);
-    const recordMap = new Map<string, TaggedSessionRecord>();
+    await mkdir(hostDir, { recursive: true });
 
-    for (const record of existingRecords) {
-      const key = sessionDedupeKey(record);
-      const tagged: TaggedSessionRecord = { origin: "ledger", record };
-      const prev = recordMap.get(key);
-      if (prev === undefined || shouldReplaceSession(prev, tagged)) {
-        recordMap.set(key, tagged);
-      }
-    }
+    await withFileLock(`${filePath}.lock`, async () => {
+      const { records: existingRecords, preservedLines } =
+        await readMonthlyFile(filePath);
+      const recordMap = new Map<string, TaggedSessionRecord>();
 
-    let dirty = false;
-
-    for (const item of group.items) {
-      const sanitizedRecord = sanitizeRecordForLedger(item.record);
-      const key = sessionDedupeKey(sanitizedRecord);
-      const existing = recordMap.get(key);
-
-      if (existing === undefined) {
-        recordMap.set(key, { origin: "ledger", record: sanitizedRecord });
-        added += 1;
-        dirty = true;
-        continue;
+      for (const record of existingRecords) {
+        const key = sessionDedupeKey(record);
+        const tagged: TaggedSessionRecord = { origin: "ledger", record };
+        const prev = recordMap.get(key);
+        if (prev === undefined || shouldReplaceSession(prev, tagged)) {
+          recordMap.set(key, tagged);
+        }
       }
 
-      const candidate: TaggedSessionRecord = {
-        origin: item.origin,
-        record: sanitizedRecord,
-      };
-      if (shouldUpsertLedgerSession(existing, candidate)) {
-        recordMap.set(key, { origin: "ledger", record: sanitizedRecord });
-        updated += 1;
-        dirty = true;
-      } else {
-        skipped += 1;
-      }
-    }
+      let dirty = false;
 
-    if (dirty) {
-      const sorted = Array.from(recordMap.values(), (entry) => entry.record).sort(
-        compareSessionRecords,
-      );
-      const serialized = `${sorted.map((record) => JSON.stringify(record)).join("\n")}\n`;
-      await atomicWriteFile(filePath, serialized);
-      filesWritten += 1;
-    }
+      for (const item of group.items) {
+        const sanitizedRecord = sanitizeRecordForLedger(item.record);
+        const key = sessionDedupeKey(sanitizedRecord);
+        const existing = recordMap.get(key);
+
+        if (existing === undefined) {
+          recordMap.set(key, { origin: "ledger", record: sanitizedRecord });
+          added += 1;
+          dirty = true;
+          continue;
+        }
+
+        const candidate: TaggedSessionRecord = {
+          origin: item.origin,
+          record: sanitizedRecord,
+        };
+        if (shouldUpsertLedgerSession(existing, candidate)) {
+          recordMap.set(key, {
+            origin: "ledger",
+            record: preserveHistoricalPricing(existing.record, sanitizedRecord),
+          });
+          updated += 1;
+          dirty = true;
+        } else {
+          skipped += 1;
+        }
+      }
+
+      if (dirty) {
+        const sorted = Array.from(
+          recordMap.values(),
+          (entry) => entry.record,
+        ).sort(compareSessionRecords);
+        const lines = [
+          ...sorted.map((record) => JSON.stringify(record)),
+          ...preservedLines,
+        ];
+        await atomicWriteFile(filePath, `${lines.join("\n")}\n`);
+        filesWritten += 1;
+      }
+    });
   }
 
   return { added, updated, skipped, filesWritten };

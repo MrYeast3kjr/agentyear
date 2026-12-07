@@ -149,8 +149,8 @@ describe("claudeAdapter", () => {
           sessionCount: 1,
           earliestDay: "2026-06-15",
           latestDay: "2026-06-15",
-          partial: false,
-          partialReason: null,
+          partial: true,
+          partialReason: "Skipped malformed transcript data",
         },
       ]);
       expect(result.warnings.length).toBeGreaterThanOrEqual(1);

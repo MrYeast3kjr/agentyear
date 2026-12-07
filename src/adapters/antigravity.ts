@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { normalizeTokens } from "../domain/normalize.js";
+import { hashWorkspacePath, normalizeTokens } from "../domain/normalize.js";
 import { sumTokens, totalTokenCount } from "../domain/tokens.js";
 import type {
   NormalizedSessionRecord,
@@ -90,52 +90,44 @@ function normalizeRootKey(targetPath: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
+const SESSION_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Only `brain/<uuid>/` yields a trusted, opaque session id. Any other layout
+// falls back to a hash of the session directory so raw directory names (which
+// may be repo names) never reach the ledger or studio payload.
 function deriveSessionId(filePath: string): string {
-  const segments = path
-    .resolve(filePath)
-    .split(/[\\/]/)
-    .filter((segment) => segment.length > 0);
+  const resolved = path.resolve(filePath);
+  const segments = resolved.split(/[\\/]/).filter((segment) => segment.length > 0);
 
   for (let i = segments.length - 2; i >= 0; i -= 1) {
     if (segments[i] === "brain") {
       const next = segments[i + 1];
-      if (
-        next !== undefined &&
-        next !== ".system_generated" &&
-        next !== "logs" &&
-        next !== "chunks" &&
-        !next.endsWith(".jsonl")
-      ) {
+      if (next !== undefined && SESSION_UUID_PATTERN.test(next)) {
         return next;
       }
     }
   }
 
-  for (let i = segments.length - 2; i >= 1; i -= 1) {
-    if (segments[i] === ".system_generated") {
-      const prev = segments[i - 1];
-      if (prev !== undefined && prev.length > 0) {
-        return prev;
-      }
-    }
+  return `ag-${hashWorkspacePath(deriveFallbackSessionDir(resolved)) ?? "unknown"}`;
+}
+
+function deriveFallbackSessionDir(resolvedFilePath: string): string {
+  const parentDir = path.dirname(resolvedFilePath);
+
+  const segments = resolvedFilePath.split(/[\\/]/);
+  const systemIndex = segments.lastIndexOf(".system_generated");
+  if (systemIndex >= 1) {
+    return segments.slice(0, systemIndex).join("/");
   }
 
-  const parentDir = path.basename(path.dirname(filePath));
-  if (parentDir === "transcript") {
-    const grandParent = path.basename(path.dirname(path.dirname(filePath)));
-    if (grandParent === "chunks") {
-      const greatGrandParent = path.dirname(
-        path.dirname(path.dirname(filePath)),
-      );
-      const base = path.basename(greatGrandParent);
-      if (base === "logs") {
-        const aboveLogs = path.basename(path.dirname(greatGrandParent));
-        if (aboveLogs.length > 0) {
-          return aboveLogs;
-        }
-      } else if (base.length > 0) {
-        return base;
-      }
+  if (path.basename(parentDir) === "transcript") {
+    const chunksDir = path.dirname(parentDir);
+    if (path.basename(chunksDir) === "chunks") {
+      const aboveChunks = path.dirname(chunksDir);
+      return path.basename(aboveChunks) === "logs"
+        ? path.dirname(aboveChunks)
+        : aboveChunks;
     }
   }
 
@@ -279,9 +271,9 @@ async function parseSessionFiles(
     let content: string;
     try {
       content = await readFile(filePath, "utf8");
-    } catch (error) {
+    } catch {
       warnings.push(
-        `Failed to read Antigravity transcript (${sessionId}/${path.basename(filePath)}): ${formatError(error)}`,
+        `Failed to read Antigravity transcript (${sessionId}/${path.basename(filePath)}).`,
       );
       continue;
     }
@@ -296,9 +288,9 @@ async function parseSessionFiles(
       let parsed: unknown;
       try {
         parsed = JSON.parse(line);
-      } catch (error) {
+      } catch {
         warnings.push(
-          `Skipping corrupt JSONL line ${i + 1} in Antigravity session ${sessionId}: ${formatError(error)}`,
+          `Skipping corrupt JSONL line ${i + 1} in Antigravity session ${sessionId}.`,
         );
         continue;
       }
@@ -545,6 +537,8 @@ export const antigravityAdapter: ProviderAdapter = {
           provider: "antigravity",
           source: "antigravity",
           sessions,
+          partial: warnings.length > 0,
+          partialReason: "Skipped malformed transcript data",
         }),
       ],
       warnings,
