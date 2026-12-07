@@ -1,8 +1,86 @@
+import path from "node:path";
+import type {
+  AdapterCandidatePath,
+  CheckedAdapterLocation,
+} from "../adapters/locations.js";
 import { formatActiveDuration } from "../domain/duration.js";
 import type { ProviderId, RecapReport } from "../domain/types.js";
 
+const QUOTED_PATH_PATTERN = /(["'`])[^"'`\r\n]*[\\/][^"'`\r\n]*\1/g;
+const ABSOLUTE_PATH_SOURCE = String.raw`(?:[A-Za-z]:[\\/]|\\\\|(?<![\w.:~-])\/)`;
+const ABSOLUTE_PATH_CHECK = new RegExp(ABSOLUTE_PATH_SOURCE);
+const BARE_PATH_PATTERN = new RegExp(
+  String.raw`(?:${ABSOLUTE_PATH_SOURCE}|~[\\/])[^\s"'` + "`" + String.raw`]*`,
+  "g",
+);
+
+function relativeIfInside(targetPath: string, baseDir: string): string | null {
+  const relative = path.relative(baseDir, targetPath);
+  if (
+    path.isAbsolute(relative) ||
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`)
+  ) {
+    return null;
+  }
+  const suffix = relative.split(path.sep).join("/");
+  if (ABSOLUTE_PATH_CHECK.test(`~/${suffix}`) || /[\r\n\x1b]/.test(suffix)) {
+    return null;
+  }
+  return suffix;
+}
+
+export function sanitizeWarning(warning: string, homeDir: string): string {
+  let text = warning;
+  if (homeDir.length > 1) {
+    for (const variant of new Set([homeDir, homeDir.replaceAll("\\", "/")])) {
+      text = text.split(variant).join("~");
+    }
+  }
+  return text
+    .replace(QUOTED_PATH_PATTERN, "$1<path>$1")
+    .replace(BARE_PATH_PATTERN, "<path>");
+}
+
+export function formatCheckedPath(
+  candidate: AdapterCandidatePath,
+  homeDir: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  const homeRelative = relativeIfInside(candidate.path, homeDir);
+  if (homeRelative !== null) {
+    return homeRelative.length === 0 ? "~" : `~/${homeRelative}`;
+  }
+
+  if (candidate.envVar !== undefined) {
+    const rawEnvDir = env[candidate.envVar];
+    if (rawEnvDir) {
+      const trimmedEnvDir = rawEnvDir.trim();
+      const envRelative =
+        relativeIfInside(candidate.path, rawEnvDir) ??
+        (trimmedEnvDir ? relativeIfInside(candidate.path, trimmedEnvDir) : null);
+      if (envRelative === "") {
+        return `$${candidate.envVar}`;
+      }
+      if (envRelative !== null) {
+        return `$${candidate.envVar}/${envRelative}`;
+      }
+    }
+  }
+
+  return "<path>";
+}
+
 export interface RenderTerminalOptions {
   readonly color?: boolean | undefined;
+}
+
+export interface RenderEmptyGuidanceOptions extends RenderTerminalOptions {
+  readonly year: number;
+  readonly locations: readonly CheckedAdapterLocation[];
+  readonly homeDir: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly availableYears?: readonly number[] | undefined;
 }
 
 interface Styler {
@@ -213,6 +291,57 @@ export function renderTerminalSummary(
       ),
     );
   }
+
+  return lines.join("\n");
+}
+
+export function renderEmptyGuidance(
+  options: RenderEmptyGuidanceOptions,
+): string {
+  const style = createStyler(options.color !== false);
+  const lines: string[] = [];
+
+  lines.push(
+    `${style.bold(style.cyan(`agentyear ${options.year}`))}  ${style.dim("No sessions found")}`,
+  );
+  lines.push("");
+
+  const otherYears = (options.availableYears ?? []).filter((year) => year !== options.year);
+  const suggestedYear = otherYears.at(-1);
+  if (suggestedYear !== undefined) {
+    lines.push(
+      `Found history for ${otherYears.join(", ")}.`,
+    );
+    lines.push(
+      `Run ${style.bold(`npx agentyear --year ${suggestedYear}`)} to view it.`,
+    );
+    lines.push("");
+  }
+
+  lines.push(style.dim("Checked these locations"));
+  lines.push("");
+  for (const location of options.locations) {
+    lines.push(
+      `  ${style.bold(location.label)}  ${style.dim(`(${location.envVar})`)}`,
+    );
+    const displayPaths = Array.from(
+      new Set(
+        location.candidates.map((candidate) =>
+          formatCheckedPath(candidate, options.homeDir, options.env),
+        ),
+      ),
+    );
+    for (const displayPath of displayPaths) {
+      lines.push(`    ${displayPath}`);
+    }
+  }
+
+  lines.push("");
+  lines.push(
+    style.dim(
+      "If your history is elsewhere, set the matching environment variable and run npx agentyear again.",
+    ),
+  );
 
   return lines.join("\n");
 }

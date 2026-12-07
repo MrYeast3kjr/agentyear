@@ -6,9 +6,10 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { listCheckedAdapterLocations } from "./adapters/locations.js";
 import { scanAllAdapters } from "./adapters/registry.js";
 import { aggregateRecap } from "./domain/aggregate.js";
-import { hashWorkspacePath, resolveTargetYear } from "./domain/normalize.js";
+import { hashWorkspacePath, parseUtcDayMs, resolveTargetYear } from "./domain/normalize.js";
 import {
   planKeepChanges,
   runKeep,
@@ -21,7 +22,13 @@ import {
   resolveAgentyearHome,
 } from "./ledger/store.js";
 import { openBrowser, startStudioServer } from "./studio/server.js";
-import { renderTerminalSummary } from "./terminal/render.js";
+import {
+  renderEmptyGuidance,
+  renderTerminalSummary,
+  sanitizeWarning,
+} from "./terminal/render.js";
+
+export { sanitizeWarning };
 
 const CLI_VERSION = "0.1.0";
 const MIN_YEAR = 2000;
@@ -62,6 +69,7 @@ export type CliCommand = "recap" | "keep" | "snapshot";
 export interface CliIo {
   readonly env: NodeJS.ProcessEnv;
   readonly homeDir: string;
+  readonly platform?: NodeJS.Platform | undefined;
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly isTTY: boolean;
@@ -229,24 +237,6 @@ async function promptInteractiveConfirm(question: string): Promise<boolean> {
 }
 
 const MAX_PRINTED_WARNINGS = 20;
-// Quoted strings containing a path separator (covers paths with spaces).
-const QUOTED_PATH_PATTERN = /(["'`])[^"'`\r\n]*[\\/][^"'`\r\n]*\1/g;
-// Unquoted absolute paths: drive letter, UNC, home-relative, or POSIX root.
-const BARE_PATH_PATTERN =
-  /(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|(?<![\w.:~-])\/)[^\s"'`]*/g;
-
-/** Strips filesystem paths (and the home directory) from scanner warnings. */
-export function sanitizeWarning(warning: string, homeDir: string): string {
-  let text = warning;
-  if (homeDir.length > 1) {
-    for (const variant of new Set([homeDir, homeDir.replaceAll("\\", "/")])) {
-      text = text.split(variant).join("~");
-    }
-  }
-  return text
-    .replace(QUOTED_PATH_PATTERN, "$1<path>$1")
-    .replace(BARE_PATH_PATTERN, "<path>");
-}
 
 function writeWarnings(
   warnings: readonly string[],
@@ -278,6 +268,39 @@ function formatPlannedChanges(changes: readonly PlannedFileChange[]): string {
     );
   }
   return `${lines.join("\n")}\n`;
+}
+
+async function findAvailableYears(options: {
+  readonly env: NodeJS.ProcessEnv;
+  readonly homeDir: string;
+  readonly agentyearHome: string;
+  readonly hostId: string;
+  readonly hostTimeZone: string;
+  readonly excludeYear: number;
+}): Promise<readonly number[]> {
+  const ledgerSessions = await readLedgerSessions(options.agentyearHome);
+  const allScanned = await scanAllAdapters({
+    env: options.env,
+    homeDir: options.homeDir,
+    sinceUtcMs: Date.UTC(MIN_YEAR - 1, 11, 30),
+    untilUtcMs: Date.UTC(MAX_YEAR + 1, 0, 2),
+    hostId: options.hostId,
+    hostTimeZone: options.hostTimeZone,
+    ledgerSessions,
+  });
+
+  const years = new Set<number>();
+  for (const session of allScanned.sessions) {
+    const utcMs = parseUtcDayMs(session.localDay);
+    if (utcMs === null) {
+      continue;
+    }
+    const year = new Date(utcMs).getUTCFullYear();
+    if (year >= MIN_YEAR && year <= MAX_YEAR && year !== options.excludeYear) {
+      years.add(year);
+    }
+  }
+  return Array.from(years).sort((a, b) => a - b);
 }
 
 export async function runCli(
@@ -458,6 +481,31 @@ export async function runCli(
   writeWarnings(scanned.warnings, homeDir, stderr);
 
   const useColor = isTTY && !env["NO_COLOR"];
+  if (report.sessionCount === 0) {
+    const [locations, availableYears] = await Promise.all([
+      listCheckedAdapterLocations(env, homeDir, io?.platform),
+      findAvailableYears({
+        env,
+        homeDir,
+        agentyearHome,
+        hostId,
+        hostTimeZone,
+        excludeYear: targetYear,
+      }),
+    ]);
+    stdout(
+      `${renderEmptyGuidance({
+        year: targetYear,
+        locations,
+        homeDir,
+        env,
+        availableYears,
+        color: useColor,
+      })}\n`,
+    );
+    return 0;
+  }
+
   stdout(`${renderTerminalSummary(report, { color: useColor })}\n`);
 
   if (!parsed.noOpen) {
