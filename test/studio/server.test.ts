@@ -318,200 +318,204 @@ describe("studio loopback server E2E", () => {
     );
   });
 
-  it("renders token breakdown below the card preview, respects Hide USD, and never double-counts reasoning", async () => {
-    interface FakeElement {
-      readonly tagName: string;
-      readonly id: string;
-      className: string;
-      hidden: boolean;
-      disabled: boolean;
-      open: boolean;
-      width: number;
-      height: number;
-      title: string;
-      type: string;
-      readonly dataset: Record<string, string>;
-      readonly attributes: Map<string, string>;
-      readonly styleProps: Map<string, string>;
-      readonly children: (FakeElement | string)[];
-      readonly listeners: Map<string, (() => void)[]>;
-      readonly style: { setProperty(name: string, value: string): void };
-      textContent: string;
-      setAttribute(name: string, value: string): void;
-      getAttribute(name: string): string | null;
-      append(...nodes: (FakeElement | string)[]): void;
-      addEventListener(event: string, listener: () => void): void;
-      click(): void;
-      focus(): void;
-      showModal(): void;
-      close(): void;
-      querySelector(selector: string): FakeElement | null;
-      getContext?(kind: string): Record<string, unknown>;
+  interface FakeElement {
+    readonly tagName: string;
+    readonly id: string;
+    className: string;
+    hidden: boolean;
+    disabled: boolean;
+    open: boolean;
+    width: number;
+    height: number;
+    title: string;
+    type: string;
+    readonly dataset: Record<string, string>;
+    readonly attributes: Map<string, string>;
+    readonly styleProps: Map<string, string>;
+    readonly children: (FakeElement | string)[];
+    readonly listeners: Map<string, (() => void)[]>;
+    readonly style: { setProperty(name: string, value: string): void };
+    textContent: string;
+    setAttribute(name: string, value: string): void;
+    getAttribute(name: string): string | null;
+    append(...nodes: (FakeElement | string)[]): void;
+    addEventListener(event: string, listener: () => void): void;
+    click(): void;
+    focus(): void;
+    showModal(): void;
+    close(): void;
+    querySelector(selector: string): FakeElement | null;
+    getContext?(kind: string): Record<string, unknown>;
+  }
+
+  const collectText = (node: FakeElement | string): string => {
+    if (typeof node === "string") return node;
+    if (node.hidden) return "";
+    if (node.children.length === 0) return node.textContent;
+    return node.children.map(collectText).join("");
+  };
+
+  const runStudioPage = async (report: RecapReport) => {
+    const templateHtml = existsSync(builtTemplate)
+      ? await readFile(builtTemplate, "utf8")
+      : undefined;
+    const handle = await startStudioServer({ report, templateHtml });
+    handles.push(handle);
+
+    const htmlRes = await fetch(`${handle.url}/`);
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+
+    const drawnCanvasStrings: string[] = [];
+    const drawnRoundRects: { x: number; y: number; w: number; h: number; fillStyle: string }[] = [];
+    const canvasCtx: Record<string, unknown> = {
+      fillStyle: "",
+      strokeStyle: "",
+      font: "",
+      letterSpacing: "0px",
+      textAlign: "left",
+      textBaseline: "alphabetic",
+      lineWidth: 1,
+      lineCap: "butt",
+      fillRect: () => {},
+      beginPath: () => {},
+      roundRect: (x: number, y: number, w: number, h: number) => {
+        drawnRoundRects.push({ x, y, w, h, fillStyle: String(canvasCtx.fillStyle) });
+      },
+      arc: () => {},
+      fill: () => {},
+      stroke: () => {},
+      measureText: (str: string) => ({
+        width: str.length * 7,
+        fontBoundingBoxAscent: 12,
+        fontBoundingBoxDescent: 3,
+      }),
+      fillText: (str: string) => {
+        drawnCanvasStrings.push(String(str));
+      },
+    };
+
+    const elementsById = new Map<string, FakeElement>();
+    const createElement = (tagName: string, id = "", hidden = false): FakeElement => {
+      let ownText = "";
+      const styleProps = new Map<string, string>();
+      const attributes = new Map<string, string>();
+      const children: (FakeElement | string)[] = [];
+      const listeners = new Map<string, (() => void)[]>();
+      const el: FakeElement = {
+        tagName: tagName.toLowerCase(),
+        id,
+        className: "",
+        hidden,
+        disabled: false,
+        open: false,
+        width: 0,
+        height: 0,
+        title: "",
+        type: "",
+        dataset: {},
+        attributes,
+        styleProps,
+        children,
+        listeners,
+        style: {
+          setProperty(name: string, value: string) {
+            styleProps.set(name, value);
+          },
+        },
+        get textContent() {
+          return children.length > 0 ? children.map(collectText).join("") : ownText;
+        },
+        set textContent(value: string) {
+          children.length = 0;
+          ownText = String(value);
+        },
+        setAttribute(name: string, value: string) {
+          attributes.set(name, String(value));
+        },
+        getAttribute(name: string) {
+          return attributes.get(name) ?? null;
+        },
+        append(...nodes: (FakeElement | string)[]) {
+          children.push(...nodes);
+        },
+        addEventListener(event: string, listener: () => void) {
+          const list = listeners.get(event) ?? [];
+          list.push(listener);
+          listeners.set(event, list);
+        },
+        click() {
+          for (const fn of listeners.get("click") ?? []) fn();
+        },
+        focus() {},
+        showModal() {
+          el.open = true;
+        },
+        close() {
+          el.open = false;
+        },
+        querySelector(selector: string) {
+          const target = selector.toLowerCase();
+          for (const child of children) {
+            if (typeof child !== "string") {
+              if (child.tagName === target) return child;
+              const nested = child.querySelector(selector);
+              if (nested) return nested;
+            }
+          }
+          return null;
+        },
+        ...(tagName.toLowerCase() === "canvas" ? { getContext: () => canvasCtx } : {}),
+      };
+      if (id) elementsById.set(id, el);
+      return el;
+    };
+
+    for (const match of html.matchAll(/<([a-z0-9-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)) {
+      const tag = match[1]!;
+      const attrs = match[2]!;
+      const id = match[3]!;
+      createElement(tag, id, /\bhidden\b/.test(attrs));
     }
 
-    const collectText = (node: FakeElement | string): string => {
-      if (typeof node === "string") return node;
-      if (node.hidden) return "";
-      if (node.children.length === 0) return node.textContent;
-      return node.children.map(collectText).join("");
+    const fetchPromises: Promise<unknown>[] = [];
+    const context = {
+      document: {
+        title: "",
+        getElementById: (id: string) => {
+          const found = elementsById.get(id);
+          if (!found) throw new Error(`Missing element #${id} in studio template`);
+          return found;
+        },
+        createElement: (tag: string) => createElement(tag),
+        fonts: { add: () => {} },
+      },
+      fetch: (input: string, init?: RequestInit) => {
+        const p = fetch(`${handle.url}${input}`, init);
+        fetchPromises.push(p);
+        return p;
+      },
+      URL,
+      atob: globalThis.atob,
+      setTimeout,
+      clearTimeout,
+      navigator: {},
     };
 
-    const runStudioPage = async (report: RecapReport) => {
-      const templateHtml = existsSync(builtTemplate)
-        ? await readFile(builtTemplate, "utf8")
-        : undefined;
-      const handle = await startStudioServer({ report, templateHtml });
-      handles.push(handle);
+    const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(
+      ([, code]) => code ?? "",
+    );
+    for (const code of scripts) {
+      new Script(code).runInNewContext(context);
+    }
 
-      const htmlRes = await fetch(`${handle.url}/`);
-      expect(htmlRes.status).toBe(200);
-      const html = await htmlRes.text();
+    await Promise.all(fetchPromises);
+    await new Promise((resolve) => setTimeout(resolve, 25));
 
-      const drawnCanvasStrings: string[] = [];
-      const canvasCtx: Record<string, unknown> = {
-        fillStyle: "",
-        strokeStyle: "",
-        font: "",
-        letterSpacing: "0px",
-        textAlign: "left",
-        textBaseline: "alphabetic",
-        lineWidth: 1,
-        lineCap: "butt",
-        fillRect: () => {},
-        beginPath: () => {},
-        roundRect: () => {},
-        arc: () => {},
-        fill: () => {},
-        stroke: () => {},
-        measureText: (str: string) => ({
-          width: str.length * 7,
-          fontBoundingBoxAscent: 12,
-          fontBoundingBoxDescent: 3,
-        }),
-        fillText: (str: string) => {
-          drawnCanvasStrings.push(String(str));
-        },
-      };
+    return { elementsById, drawnCanvasStrings, drawnRoundRects };
+  };
 
-      const elementsById = new Map<string, FakeElement>();
-      const createElement = (tagName: string, id = "", hidden = false): FakeElement => {
-        let ownText = "";
-        const styleProps = new Map<string, string>();
-        const attributes = new Map<string, string>();
-        const children: (FakeElement | string)[] = [];
-        const listeners = new Map<string, (() => void)[]>();
-        const el: FakeElement = {
-          tagName: tagName.toLowerCase(),
-          id,
-          className: "",
-          hidden,
-          disabled: false,
-          open: false,
-          width: 0,
-          height: 0,
-          title: "",
-          type: "",
-          dataset: {},
-          attributes,
-          styleProps,
-          children,
-          listeners,
-          style: {
-            setProperty(name: string, value: string) {
-              styleProps.set(name, value);
-            },
-          },
-          get textContent() {
-            return children.length > 0 ? children.map(collectText).join("") : ownText;
-          },
-          set textContent(value: string) {
-            children.length = 0;
-            ownText = String(value);
-          },
-          setAttribute(name: string, value: string) {
-            attributes.set(name, String(value));
-          },
-          getAttribute(name: string) {
-            return attributes.get(name) ?? null;
-          },
-          append(...nodes: (FakeElement | string)[]) {
-            children.push(...nodes);
-          },
-          addEventListener(event: string, listener: () => void) {
-            const list = listeners.get(event) ?? [];
-            list.push(listener);
-            listeners.set(event, list);
-          },
-          click() {
-            for (const fn of listeners.get("click") ?? []) fn();
-          },
-          focus() {},
-          showModal() {
-            el.open = true;
-          },
-          close() {
-            el.open = false;
-          },
-          querySelector(selector: string) {
-            const target = selector.toLowerCase();
-            for (const child of children) {
-              if (typeof child !== "string") {
-                if (child.tagName === target) return child;
-                const nested = child.querySelector(selector);
-                if (nested) return nested;
-              }
-            }
-            return null;
-          },
-          ...(tagName.toLowerCase() === "canvas" ? { getContext: () => canvasCtx } : {}),
-        };
-        if (id) elementsById.set(id, el);
-        return el;
-      };
-
-      for (const match of html.matchAll(/<([a-z0-9-]+)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)) {
-        const tag = match[1]!;
-        const attrs = match[2]!;
-        const id = match[3]!;
-        createElement(tag, id, /\bhidden\b/.test(attrs));
-      }
-
-      const fetchPromises: Promise<unknown>[] = [];
-      const context = {
-        document: {
-          title: "",
-          getElementById: (id: string) => {
-            const found = elementsById.get(id);
-            if (!found) throw new Error(`Missing element #${id} in studio template`);
-            return found;
-          },
-          createElement: (tag: string) => createElement(tag),
-          fonts: { add: () => {} },
-        },
-        fetch: (input: string, init?: RequestInit) => {
-          const p = fetch(`${handle.url}${input}`, init);
-          fetchPromises.push(p);
-          return p;
-        },
-        URL,
-        atob: globalThis.atob,
-        setTimeout,
-        clearTimeout,
-        navigator: {},
-      };
-
-      const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(
-        ([, code]) => code ?? "",
-      );
-      for (const code of scripts) {
-        new Script(code).runInNewContext(context);
-      }
-
-      await Promise.all(fetchPromises);
-      await new Promise((resolve) => setTimeout(resolve, 25));
-
-      return { elementsById, drawnCanvasStrings };
-    };
+  it("renders token breakdown below the card preview, respects Hide USD, and never double-counts reasoning", async () => {
 
     const base = createSampleReport();
     const report: RecapReport = {
@@ -610,5 +614,97 @@ describe("studio loopback server E2E", () => {
     expect(collectText(unpricedSavings)).toBe("Cache savings —");
     unpriced.elementsById.get("btn-hide-usd")!.click();
     expect(unpricedSavings.hidden).toBe(true);
+  });
+
+  it("renders Multi-Agent Conductor evidence as a multi-agent day grid in Horizontal and Story formats", async () => {
+    // 10 active days through day index 40: 6 days with 2 agents, 4 days with 1 agent => 60%.
+    const activeOffsets = [2, 5, 8, 12, 15, 18, 22, 25, 28, 32];
+    const totals = {
+      uncachedInputTokens: 1_000,
+      cachedInputTokens: 5_000,
+      cacheCreationTokens: 0,
+      outputTokens: 2_000,
+      reasoningTokens: 0,
+    };
+    const sessions = activeOffsets.flatMap((offset, dayIdx) => {
+      const localDay = new Date(Date.UTC(2026, 0, 1) + offset * 86_400_000).toISOString().slice(0, 10);
+      const providers = dayIdx < 6 ? (["claude", "codex"] as const) : (["claude", "claude"] as const);
+      return providers.map((provider, i) => ({
+        schemaVersion: 1 as const,
+        hostId: "host-1",
+        hostTimeZone: "UTC",
+        provider,
+        source: provider,
+        sessionId: `s-${dayIdx}-${i}`,
+        workspaceHash: null,
+        startedAtUtc: `${localDay}T14:00:00.000Z`,
+        endedAtUtc: `${localDay}T14:30:00.000Z`,
+        activeDurationMs: 1_800_000,
+        localDay,
+        primaryModel: `${provider}-model`,
+        models: { [`${provider}-model`]: totals },
+        totals,
+        tokenDefinitionApplied: "anthropic-split" as const,
+        costUsd: 0.5,
+        cacheSavingsUsd: 0.1,
+        pricingVersion: "test",
+        behavior: null,
+      }));
+    });
+
+    const report = aggregateRecap({
+      year: 2026,
+      hostTimeZone: "UTC",
+      generatedAtUtc: "2026-02-10T12:00:00.000Z",
+      asOfLocalDay: "2026-02-10", // day index 40 => 41 cells drawn (0..40)
+      sessions,
+    });
+    expect(report.persona.id).toBe("multi-agent-conductor");
+    expect(report.persona.evidence.kind).toBe("multi-agent-days");
+
+    const { elementsById, drawnCanvasStrings, drawnRoundRects } = await runStudioPage(report);
+
+    // Horizontal pass: 41 grid cells (6 accent, 4 single-agent, 31 idle) + 2 legend squares (1 accent, 1 single-agent).
+    expect(drawnCanvasStrings).toContain("DAYS WITH 2+ AGENTS · 60%");
+    expect(drawnCanvasStrings).toContain("2+ AGENTS");
+    expect(drawnCanvasStrings).toContain("1 AGENT");
+    expect(drawnCanvasStrings).toContain(" Claude Code ");
+    expect(drawnCanvasStrings).toContain(" Codex ");
+    expect(drawnCanvasStrings).not.toContain("AGENT MIX BY MONTH");
+    expect(drawnRoundRects).toHaveLength(43);
+    expect(drawnRoundRects.filter((r) => r.fillStyle === report.persona.accent)).toHaveLength(7);
+    expect(drawnRoundRects.filter((r) => r.fillStyle === "#1a1a1d")).toHaveLength(31);
+    const singleAgentRects = drawnRoundRects.filter(
+      (r) => r.fillStyle !== report.persona.accent && r.fillStyle !== "#1a1a1d",
+    );
+    expect(singleAgentRects).toHaveLength(5);
+    const singleAgentRgb = /^rgb\((\d+),(\d+),(\d+)\)$/.exec(singleAgentRects[0]!.fillStyle);
+    expect(singleAgentRgb).not.toBeNull();
+    // Clearly lighter than idle (#1a1a1d => 26) while staying well below text (#ecebe6 => 236).
+    expect(Number(singleAgentRgb![1])).toBeGreaterThanOrEqual(85);
+    expect(Number(singleAgentRgb![1])).toBeLessThanOrEqual(120);
+    expect(new Set(singleAgentRects.map((r) => r.fillStyle)).size).toBe(1);
+
+    // Switch to Story format and verify the same grid counts, legend, and agent names draw there too.
+    drawnCanvasStrings.length = 0;
+    drawnRoundRects.length = 0;
+    elementsById.get("btn-story")!.click();
+    expect(drawnCanvasStrings).toContain("DAYS WITH 2+ AGENTS · 60%");
+    expect(drawnCanvasStrings).toContain("2+ AGENTS");
+    expect(drawnCanvasStrings).toContain("1 AGENT");
+    expect(drawnCanvasStrings).toContain(" Claude Code ");
+    expect(drawnCanvasStrings).toContain(" Codex ");
+    expect(drawnRoundRects).toHaveLength(43);
+    expect(drawnRoundRects.filter((r) => r.fillStyle === report.persona.accent)).toHaveLength(7);
+    expect(drawnRoundRects.filter((r) => r.fillStyle === "#1a1a1d")).toHaveLength(31);
+    expect(
+      drawnRoundRects.filter(
+        (r) => r.fillStyle !== report.persona.accent && r.fillStyle !== "#1a1a1d",
+      ),
+    ).toHaveLength(5);
+
+    // "What's on this card" dialog reflects the new evidence chart title.
+    elementsById.get("btn-whats-on-card")!.click();
+    expect(collectText(elementsById.get("privacy-body")!)).toContain("Days with 2+ agents · 60%");
   });
 });

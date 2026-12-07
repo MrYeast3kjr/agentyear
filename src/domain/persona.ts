@@ -61,12 +61,12 @@ interface PersonaSignals {
   readonly activeDaysByWeekday: readonly number[];
   readonly dailyOutputTokens: readonly (number | null)[];
   readonly dailySessions: readonly number[];
+  readonly dailyAgentCounts: readonly number[];
   readonly lastDayIndex: number;
   readonly streak: { readonly length: number; readonly start: number; readonly end: number };
   /** Active durations, longest first. */
   readonly durationsMs: readonly number[];
   readonly medianDurationMs: number | null;
-  readonly providerMonthlyOutput: ReadonlyMap<ProviderId, readonly number[]>;
   readonly modelOutputByProvider: ReadonlyMap<ProviderId, ReadonlyMap<string, number>>;
 }
 
@@ -174,16 +174,12 @@ const PERSONA_RULES: readonly [PersonaPresentation, ...PersonaRule[]] = [
         ? { value: multiAgentDayShare(s), threshold: 0.3, full: 0.7 }
         : null,
     line: (s) => `You ran 2+ agents on ${pct(multiAgentDayShare(s))} of your active days.`,
-    evidence: (s) => {
-      const providers = s.providers.filter((p) => p.share > 0).map((p) => p.provider);
-      return {
-        kind: "agent-months",
-        providers,
-        monthlyOutputTokens: Array.from({ length: 12 }, (_, month) =>
-          providers.map((p) => s.providerMonthlyOutput.get(p)?.[month] ?? 0),
-        ),
-      };
-    },
+    evidence: (s) => ({
+      kind: "multi-agent-days",
+      year: s.year,
+      dailyAgentCounts: s.dailyAgentCounts,
+      lastDayIndex: s.lastDayIndex,
+    }),
   },
   {
     id: "night-owl",
@@ -352,7 +348,6 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
   const dailySessions = new Array<number>(daysInYear).fill(0);
   const dailyProviders = Array.from({ length: daysInYear }, () => new Set<ProviderId>());
   const durationsMs: number[] = [];
-  const providerMonthlyOutput = new Map<ProviderId, number[]>();
   const modelOutputByProvider = new Map<ProviderId, Map<string, number>>();
 
   for (const session of input.sessions) {
@@ -374,16 +369,6 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
     const ms = session.activeDurationMs;
     if (ms !== undefined && Number.isFinite(ms) && ms > 0) {
       durationsMs.push(ms);
-    }
-
-    const month = Number(session.localDay.slice(5, 7)) - 1;
-    let monthly = providerMonthlyOutput.get(session.provider);
-    if (!monthly) {
-      monthly = new Array<number>(12).fill(0);
-      providerMonthlyOutput.set(session.provider, monthly);
-    }
-    if (month >= 0 && month < 12) {
-      monthly[month] = (monthly[month] ?? 0) + session.totals.outputTokens;
     }
 
     let byModel = modelOutputByProvider.get(session.provider);
@@ -434,10 +419,10 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
     activeDaysByWeekday,
     dailyOutputTokens,
     dailySessions,
+    dailyAgentCounts: dailyProviders.map((providers) => providers.size),
     streak: longestRun(dailySessions),
     durationsMs,
     medianDurationMs,
-    providerMonthlyOutput,
     modelOutputByProvider,
   };
 }
