@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,8 @@ import type { RecapReport } from "../../src/domain/types.js";
 
 const PACKAGE_JSON_URL = new URL("../../package.json", import.meta.url);
 const BUILT_CLI = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+const distCliPath = path.join(repoRoot, "dist", "cli.js");
 
 async function readPackageVersion(): Promise<string> {
   const pkg = JSON.parse(await readFile(PACKAGE_JSON_URL, "utf8")) as {
@@ -356,6 +359,139 @@ describe("agentyear CLI E2E", () => {
     expect(openedUrls[0]).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(ctx.getStdout()).toContain(openedUrls[0]!);
   });
+
+  it.skipIf(!existsSync(distCliPath))(
+    "exits promptly in non-TTY mode while keeping the loopback studio reachable",
+    async () => {
+      const tempHome = await mkdtemp(path.join(os.tmpdir(), "agentyear-nontty-"));
+      tempDirs.push(tempHome);
+      const emptyBin = path.join(tempHome, "empty-bin");
+      await mkdir(emptyBin, { recursive: true });
+      const fixturesRoot = path.resolve("test/fixtures");
+
+      const child = spawn(process.execPath, [distCliPath, "--year", "2026"], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          HOME: tempHome,
+          USERPROFILE: tempHome,
+          TMP: tempHome,
+          TEMP: tempHome,
+          TMPDIR: tempHome,
+          ...(process.env["SystemRoot"] ? { SystemRoot: process.env["SystemRoot"] } : {}),
+          PATH: emptyBin,
+          BROWSER: "none",
+          AGENTYEAR_HOME: path.join(tempHome, "agentyear"),
+          CLAUDE_CONFIG_DIR: path.join(fixturesRoot, "claude"),
+          CODEX_HOME: path.join(fixturesRoot, "codex"),
+          ANTIGRAVITY_DATA_DIR: path.join(fixturesRoot, "antigravity"),
+          T3_HOME: path.join(fixturesRoot, "t3-cache"),
+        },
+      });
+
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+
+      const exitResult = await new Promise<{
+        readonly code: number | null;
+        readonly signal: NodeJS.Signals | null;
+        readonly timedOut: boolean;
+      }>((resolve) => {
+        let settled = false;
+        const finish = (result: {
+          readonly code: number | null;
+          readonly signal: NodeJS.Signals | null;
+          readonly timedOut: boolean;
+        }) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          resolve(result);
+        };
+        const timer = setTimeout(() => {
+          child.kill();
+          finish({ code: null, signal: null, timedOut: true });
+        }, 5_000);
+        child.once("close", (code, signal) => {
+          finish({ code, signal, timedOut: false });
+        });
+      });
+
+      const pidMatch = /\bPID\s+(\d+)\b/.exec(stdout);
+      const studioPid =
+        pidMatch?.[1] !== undefined ? Number.parseInt(pidMatch[1], 10) : null;
+
+      try {
+        expect(exitResult.timedOut, "non-TTY CLI should close stdout and exit promptly").toBe(
+          false,
+        );
+        expect(exitResult.code).toBe(0);
+        expect(stdout).toContain("agentyear 2026");
+        expect(stdout).toContain("Output tokens");
+        expectOnlySanitizedWarnings(stderr, fixturesRoot);
+
+        const urlMatch = /Studio running at (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout);
+        expect(urlMatch).not.toBeNull();
+        expect(studioPid).not.toBeNull();
+        const studioUrl = urlMatch![1]!;
+
+        const [htmlRes, apiRes] = await Promise.all([
+          fetch(`${studioUrl}/`),
+          fetch(`${studioUrl}/api/recap.json`),
+        ]);
+        expect(htmlRes.status).toBe(200);
+        expect(htmlRes.headers.get("content-security-policy")).toContain(
+          "frame-ancestors 'none'",
+        );
+        expect(apiRes.status).toBe(200);
+
+        const report = (await apiRes.json()) as RecapReport;
+        expect(report.year).toBe(2026);
+        expect(report.sessionCount).toBeGreaterThanOrEqual(4);
+        const serialized = JSON.stringify(report);
+        expect(serialized).not.toContain(fixturesRoot);
+        expect(serialized).not.toContain(tempHome);
+
+        const port = Number(new URL(studioUrl).port);
+        const reboundStatus = await new Promise<number>((resolve, reject) => {
+          const req = httpRequest(
+            {
+              host: "127.0.0.1",
+              port,
+              path: "/api/recap.json",
+              method: "GET",
+              headers: { Host: `evil.example:${port}` },
+            },
+            (res) => {
+              res.resume();
+              res.on("end", () => resolve(res.statusCode ?? 0));
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        });
+        expect(reboundStatus).toBe(403);
+      } finally {
+        if (studioPid !== null && Number.isSafeInteger(studioPid) && studioPid > 0) {
+          try {
+            process.kill(studioPid);
+          } catch {
+            // Detached studio process may have already exited.
+          }
+        }
+      }
+    },
+    15_000,
+  );
 
   it("handles --help, --version, and invalid arguments with appropriate exit codes", async () => {
     const helpCtx = await createFixtureIo();
