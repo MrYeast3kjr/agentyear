@@ -333,6 +333,7 @@ describe("npm package contents", () => {
           ...entryPoints,
           "dist/adapters/codexWorker.js",
           "dist/pricing/rates.snapshot.json",
+          "dist/studio/detached.js",
           "dist/studio/template.html",
         ]),
       );

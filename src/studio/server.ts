@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { fileURLToPath } from "node:url";
 import { formatActiveDuration } from "../domain/duration.js";
 import type { RecapReport } from "../domain/types.js";
 
@@ -48,6 +49,37 @@ export interface StudioServerHandle {
   close(): Promise<void>;
 }
 
+export interface DetachedStudioOptions {
+  readonly report: RecapReport;
+  readonly idleTimeoutMs: number;
+  readonly templateHtml?: string | undefined;
+  readonly startTimeoutMs?: number | undefined;
+}
+
+export interface DetachedStudioHandle {
+  readonly url: string;
+  readonly port: number;
+  readonly pid: number;
+}
+
+export interface DetachedStudioRequest {
+  readonly report: RecapReport;
+  readonly idleTimeoutMs: number;
+  readonly templateHtml?: string | undefined;
+}
+
+export type DetachedStudioResponse =
+  | {
+      readonly ok: true;
+      readonly url: string;
+      readonly port: number;
+      readonly pid: number;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
 function isEnoentError(error: unknown): boolean {
   return (
     typeof error === "object" &&
@@ -76,6 +108,45 @@ const STUDIO_CSP =
   "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 const STUDIO_URL_PATTERN = /^http:\/\/127\.0\.0\.1:(\d{1,5})\/?$/;
+const DEFAULT_DETACHED_START_TIMEOUT_MS = 10_000;
+
+function parseDetachedResponse(raw: unknown): DetachedStudioResponse | null {
+  if (typeof raw !== "object" || raw === null) {
+    return null;
+  }
+  const candidate = raw as Record<string, unknown>;
+  if (candidate["ok"] === false && typeof candidate["error"] === "string") {
+    return { ok: false, error: candidate["error"] };
+  }
+  if (
+    candidate["ok"] !== true ||
+    typeof candidate["url"] !== "string" ||
+    typeof candidate["port"] !== "number" ||
+    typeof candidate["pid"] !== "number"
+  ) {
+    return null;
+  }
+  const match = STUDIO_URL_PATTERN.exec(candidate["url"]);
+  const urlPort = match?.[1] !== undefined ? Number(match[1]) : NaN;
+  const port = candidate["port"];
+  const pid = candidate["pid"];
+  if (
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535 ||
+    port !== urlPort ||
+    !Number.isSafeInteger(pid) ||
+    pid <= 0
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    url: `http://${LOOPBACK_HOST}:${port}`,
+    port,
+    pid,
+  };
+}
 
 function writeJsonError(
   res: ServerResponse,
@@ -240,6 +311,123 @@ export async function startStudioServer(
     port,
     close,
   };
+}
+
+export async function startDetachedStudioServer(
+  options: DetachedStudioOptions,
+): Promise<DetachedStudioHandle> {
+  if (!Number.isFinite(options.idleTimeoutMs) || options.idleTimeoutMs <= 0) {
+    throw new Error("Detached studio server requires a positive idleTimeoutMs.");
+  }
+
+  const detachedEntry = fileURLToPath(new URL("./detached.js", import.meta.url));
+  const startTimeoutMs = options.startTimeoutMs ?? DEFAULT_DETACHED_START_TIMEOUT_MS;
+  const child = spawn(process.execPath, [detachedEntry], {
+    detached: true,
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    windowsHide: true,
+  });
+
+  return new Promise<DetachedStudioHandle>((resolve, reject) => {
+    let settled = false;
+
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      child.off("message", onMessage);
+      child.off("error", onError);
+      child.off("exit", onExit);
+      child.off("disconnect", onDisconnect);
+    };
+
+    const fail = (error: Error): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      child.on("error", () => {});
+      if (child.connected) {
+        child.disconnect();
+      }
+      try {
+        child.kill();
+      } catch {
+        // Detached process may have already exited.
+      }
+      child.unref();
+      reject(error);
+    };
+
+    const timer = setTimeout(() => {
+      fail(new Error("Timed out waiting for background studio server to start."));
+    }, startTimeoutMs);
+
+    const onError = (error: Error): void => {
+      fail(new Error(`Failed to start background studio server: ${error.message}`));
+    };
+
+    const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+      fail(
+        new Error(
+          `Background studio server exited before reporting a URL (code=${String(code)}, signal=${String(signal)}).`,
+        ),
+      );
+    };
+
+    const onDisconnect = (): void => {
+      fail(new Error("Background studio server disconnected before reporting a URL."));
+    };
+
+    const onMessage = (raw: unknown): void => {
+      if (settled) {
+        return;
+      }
+      const response = parseDetachedResponse(raw);
+      if (response === null) {
+        fail(new Error("Background studio server sent an invalid startup message."));
+        return;
+      }
+      if (!response.ok) {
+        fail(new Error(`Background studio server failed to start: ${response.error}`));
+        return;
+      }
+      settled = true;
+      cleanup();
+      child.on("error", () => {});
+      if (child.connected) {
+        child.disconnect();
+      }
+      child.unref();
+      resolve({
+        url: response.url,
+        port: response.port,
+        pid: response.pid,
+      });
+    };
+
+    child.once("error", onError);
+    child.once("exit", onExit);
+    child.once("disconnect", onDisconnect);
+    child.once("message", onMessage);
+
+    const request: DetachedStudioRequest = {
+      report: options.report,
+      idleTimeoutMs: options.idleTimeoutMs,
+      templateHtml: options.templateHtml,
+    };
+    try {
+      child.send(request, (error) => {
+        if (error) {
+          fail(
+            new Error(`Failed to send report to background studio server: ${error.message}`),
+          );
+        }
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      fail(new Error(`Failed to send report to background studio server: ${message}`));
+    }
+  });
 }
 
 export function openBrowser(url: string): void {

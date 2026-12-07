@@ -22,7 +22,11 @@ import {
   readLedgerSessions,
   resolveAgentyearHome,
 } from "./ledger/store.js";
-import { openBrowser, startStudioServer } from "./studio/server.js";
+import {
+  openBrowser,
+  startDetachedStudioServer,
+  startStudioServer,
+} from "./studio/server.js";
 import {
   renderEmptyGuidance,
   renderTerminalSummary,
@@ -339,7 +343,7 @@ export async function runCli(
     io?.hostTimeZone ??
     (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const openUrl = io?.openUrl ?? openBrowser;
-  const keepAlive = io?.keepAlive ?? true;
+  const keepAlive = io?.keepAlive;
 
   let parsed: ParsedCliArgs;
   try {
@@ -536,23 +540,35 @@ export async function runCli(
   stdout(`${renderTerminalSummary(report, { color: useColor })}\n`);
 
   if (!parsed.noOpen) {
-    let resolveServerClosed!: () => void;
-    const serverClosed = new Promise<void>((resolve) => {
-      resolveServerClosed = resolve;
-    });
-    const handle = await startStudioServer({
-      report,
-      idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS,
-      onClose: resolveServerClosed,
-    });
-    stdout(`\nStudio running at ${handle.url}\n`);
-    openUrl(handle.url);
-
-    if (keepAlive === false) {
-      await handle.close();
+    if (!isTTY && keepAlive === undefined) {
+      const handle = await startDetachedStudioServer({
+        report,
+        idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS,
+      });
+      const idleMinutes = Math.round(DEFAULT_IDLE_TIMEOUT_MS / 60_000);
+      stdout(
+        `\nStudio running at ${handle.url} (stops after ${idleMinutes} idle minutes, PID ${handle.pid})\n`,
+      );
+      openUrl(handle.url);
     } else {
-      await waitForShutdown(serverClosed);
-      await handle.close();
+      let resolveServerClosed!: () => void;
+      const serverClosed = new Promise<void>((resolve) => {
+        resolveServerClosed = resolve;
+      });
+      const handle = await startStudioServer({
+        report,
+        idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS,
+        onClose: resolveServerClosed,
+      });
+      stdout(`\nStudio running at ${handle.url}\n`);
+      openUrl(handle.url);
+
+      if (keepAlive === false) {
+        await handle.close();
+      } else {
+        await waitForShutdown(serverClosed);
+        await handle.close();
+      }
     }
   }
 
