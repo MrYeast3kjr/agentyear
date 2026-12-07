@@ -198,6 +198,10 @@ describe("agentyear CLI E2E", () => {
     const hostId = (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim();
     const ledgerFile = path.join(agentyearHome, "ledger", "v1", hostId, "2026-06.jsonl");
     const legacy: Record<string, unknown> = JSON.parse(await readFile(ledgerFile, "utf8"));
+    const correctedEnd = legacy["endedAtUtc"];
+    expect(correctedEnd).toBe("2026-06-15T12:30:00.000Z");
+    // Pre-#11 archives could end at trailing metadata after the last message.
+    legacy["endedAtUtc"] = "2026-06-15T14:00:00.000Z";
     delete legacy["activeDurationMs"];
     legacy["costUsd"] = 2.5;
     legacy["cacheSavingsUsd"] = 0.25;
@@ -217,6 +221,8 @@ describe("agentyear CLI E2E", () => {
       longestSession: expectedLongest,
     });
     expect(JSON.parse(await readFile(ledgerFile, "utf8"))).toMatchObject({
+      endedAtUtc: correctedEnd,
+      activeDurationMs: 35 * 60_000,
       pricingVersion: "archived-rates",
     });
   });

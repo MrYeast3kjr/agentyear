@@ -99,8 +99,9 @@ export function shouldReplaceSession(
 /**
  * Monotonic, idempotent ledger-upsert predicate (ARCHITECTURE.md §4 & §5):
  * replaces an archived record only when the candidate has equal or higher
- * effective precedence, does not regress `endedAtUtc`, `totals.outputTokens`,
- * or `behavior`, and strictly improves at least one of end time, output tokens,
+ * effective precedence, does not regress `endedAtUtc` (unless it corrects a
+ * stale end while adding `activeDurationMs`), `totals.outputTokens`, or
+ * `behavior`, and strictly improves at least one of end time, output tokens,
  * behavioral richness, active-time coverage, or source fidelity.
  */
 export function shouldUpsertLedgerSession(
@@ -121,9 +122,23 @@ export function shouldUpsertLedgerSession(
   const existingOutput = existing.record.totals.outputTokens;
   const candidateOutput = candidate.record.totals.outputTokens;
 
+  const addsActiveDuration =
+    candidate.record.activeDurationMs !== undefined &&
+    existing.record.activeDurationMs === undefined;
+  // Pre-active-time archives took their end from trailing metadata (OpenCode
+  // `time_updated`, Codex `thread_settings_applied`), so it can be later than
+  // the true end. A rescan that adds active time carries the corrected end.
+  const correctsStaleEnd =
+    addsActiveDuration &&
+    existingEndValid &&
+    candidateEndValid &&
+    candidateEndMs < existingEndMs;
   const isOlderEnd =
     (existingEndValid && !candidateEndValid) ||
-    (existingEndValid && candidateEndValid && candidateEndMs < existingEndMs);
+    (existingEndValid &&
+      candidateEndValid &&
+      candidateEndMs < existingEndMs &&
+      !correctsStaleEnd);
   if (isOlderEnd || candidateOutput < existingOutput) {
     return false;
   }
@@ -145,10 +160,7 @@ export function shouldUpsertLedgerSession(
     return true;
   }
 
-  if (
-    candidate.record.activeDurationMs !== undefined &&
-    existing.record.activeDurationMs === undefined
-  ) {
+  if (addsActiveDuration) {
     return true;
   }
 
