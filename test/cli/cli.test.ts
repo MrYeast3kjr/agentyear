@@ -489,6 +489,154 @@ describe("agentyear CLI E2E", () => {
     expect(reportAfter.sessionCount).toBe(report.sessionCount);
   });
 
+  async function createKeepFixture() {
+    const tempHome = await mkdtemp(path.join(os.tmpdir(), "agentyear-keep-nontty-"));
+    tempDirs.push(tempHome);
+
+    const agentyearHome = path.join(tempHome, "agentyear-state");
+    const claudeDir = path.join(tempHome, "claude-config");
+    const projectsDir = path.join(claudeDir, "projects", "fixture");
+    await mkdir(projectsDir, { recursive: true });
+    const claudeSettingsPath = path.join(claudeDir, "settings.json");
+    await writeFile(
+      claudeSettingsPath,
+      `${JSON.stringify({ cleanupPeriodDays: 30, theme: "dark" }, null, 2)}\n`,
+      "utf8",
+    );
+    await writeFile(
+      path.join(projectsDir, "session.jsonl"),
+      `${JSON.stringify({
+        type: "assistant",
+        sessionId: "keep-nontty-session",
+        timestamp: "2026-06-15T12:00:00Z",
+        message: {
+          id: "msg-1",
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 100, output_tokens: 200 },
+        },
+      })}\n`,
+      "utf8",
+    );
+
+    const makeIo = (overrides?: {
+      readonly isTTY?: boolean;
+      readonly isStdinTTY?: boolean;
+      readonly confirm?: (prompt: string) => Promise<boolean>;
+    }) => {
+      let stdoutBuf = "";
+      let stderrBuf = "";
+      return {
+        io: {
+          env: {
+            AGENTYEAR_HOME: agentyearHome,
+            CLAUDE_CONFIG_DIR: claudeDir,
+            CODEX_HOME: path.join(tempHome, "empty-codex"),
+            OPENCODE_DATA_DIR: path.join(tempHome, "empty-opencode"),
+            ANTIGRAVITY_DATA_DIR: path.join(tempHome, "empty-ag"),
+            T3_HOME: path.join(tempHome, "empty-t3"),
+          },
+          homeDir: tempHome,
+          stdout: (t: string) => {
+            stdoutBuf += t;
+          },
+          stderr: (t: string) => {
+            stderrBuf += t;
+          },
+          isTTY: overrides?.isTTY ?? false,
+          isStdinTTY: overrides?.isStdinTTY,
+          confirm: overrides?.confirm,
+          now: new Date("2026-12-06T20:00:00.000Z"),
+          hostTimeZone: "UTC",
+        },
+        getStdout: () => stdoutBuf,
+        getStderr: () => stderrBuf,
+      };
+    };
+
+    const readClaudeSettings = async () =>
+      JSON.parse(await readFile(claudeSettingsPath, "utf8")) as Record<string, unknown>;
+
+    return { tempHome, makeIo, readClaudeSettings };
+  }
+
+  it("exits 2 on non-interactive keep without --yes, keeps settings unchanged, and still snapshots the ledger", async () => {
+    const fixture = await createKeepFixture();
+    const run = fixture.makeIo();
+
+    expect(await runCli(["keep"], run.io)).toBe(2);
+    expect(run.getStdout()).toContain("Planned settings changes:");
+    expect(run.getStdout()).toContain("cleanupPeriodDays");
+    expect(run.getStdout()).toContain("Ledger snapshot: +1 added");
+    expect(run.getStderr()).toContain("Not applied");
+    expect(run.getStderr()).toContain("npx agentyear keep --yes");
+    expect(run.getStderr()).not.toContain("--hook");
+    expect(run.getStderr()).not.toContain(fixture.tempHome);
+    expect(await fixture.readClaudeSettings()).toEqual({
+      cleanupPeriodDays: 30,
+      theme: "dark",
+    });
+
+    const dryRun = fixture.makeIo();
+    expect(await runCli(["keep", "--dry-run"], dryRun.io)).toBe(0);
+    expect(dryRun.getStderr()).toBe("");
+    expect(await fixture.readClaudeSettings()).toEqual({
+      cleanupPeriodDays: 30,
+      theme: "dark",
+    });
+
+    const redirectedStdin = fixture.makeIo({ isTTY: true, isStdinTTY: false });
+    expect(await runCli(["keep"], redirectedStdin.io)).toBe(2);
+    expect(redirectedStdin.getStderr()).toContain("Not applied");
+    expect(redirectedStdin.getStderr()).toContain("npx agentyear keep --yes");
+    expect(await fixture.readClaudeSettings()).toEqual({
+      cleanupPeriodDays: 30,
+      theme: "dark",
+    });
+  });
+
+  it("exits 2 on non-interactive keep --hook without --yes and names --yes --hook on stderr", async () => {
+    const fixture = await createKeepFixture();
+    const run = fixture.makeIo();
+
+    expect(await runCli(["keep", "--hook"], run.io)).toBe(2);
+    expect(run.getStderr()).toContain("Not applied");
+    expect(run.getStderr()).toContain("npx agentyear keep --yes --hook");
+    const settings = await fixture.readClaudeSettings();
+    expect(settings["cleanupPeriodDays"]).toBe(30);
+    expect(settings["hooks"]).toBeUndefined();
+  });
+
+  it("applies settings with --yes, exits 0 when nothing is planned, and still exits 2 when only --hook is planned", async () => {
+    const fixture = await createKeepFixture();
+
+    const declined = fixture.makeIo({ isTTY: true, confirm: async () => false });
+    expect(await runCli(["keep"], declined.io)).toBe(0);
+    expect(declined.getStderr()).toBe("");
+    expect(await fixture.readClaudeSettings()).toEqual({
+      cleanupPeriodDays: 30,
+      theme: "dark",
+    });
+
+    const applied = fixture.makeIo();
+    expect(await runCli(["keep", "--yes"], applied.io)).toBe(0);
+    expect(applied.getStderr()).toBe("");
+    expect(await fixture.readClaudeSettings()).toEqual({
+      cleanupPeriodDays: 365,
+      theme: "dark",
+    });
+
+    const nothingPlanned = fixture.makeIo();
+    expect(await runCli(["keep"], nothingPlanned.io)).toBe(0);
+    expect(nothingPlanned.getStdout()).toContain("No external settings changes needed.");
+    expect(nothingPlanned.getStderr()).toBe("");
+
+    const hookOnly = fixture.makeIo();
+    expect(await runCli(["keep", "--hook"], hookOnly.io)).toBe(2);
+    expect(hookOnly.getStderr()).toContain("Not applied");
+    expect(hookOnly.getStderr()).toContain("npx agentyear keep --yes --hook");
+    expect((await fixture.readClaudeSettings())["hooks"]).toBeUndefined();
+  });
+
   it("reports scan warnings on stderr without raw filesystem paths, and stays silent for --json and snapshot --quiet", async () => {
     const tempHome = await mkdtemp(path.join(os.tmpdir(), "agentyear-warn-cli-"));
     tempDirs.push(tempHome);
