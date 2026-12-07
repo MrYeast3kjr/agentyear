@@ -4,10 +4,11 @@ import { isDeepStrictEqual } from "node:util";
 import type { ProviderAdapter } from "../adapters/interface.js";
 import { DEFAULT_ADAPTERS } from "../adapters/registry.js";
 import {
+  mergeDuplicateSession,
   sessionDedupeKey,
-  shouldReplaceSession,
   type TaggedSessionRecord,
 } from "../domain/dedupe.js";
+import { compactSessionRunsForLedger } from "../domain/sessionRuns.js";
 import type { RecordOrigin } from "../domain/types.js";
 import {
   atomicWriteFile,
@@ -474,13 +475,14 @@ export async function runSnapshot(
       const key = sessionDedupeKey(record);
       const candidate: TaggedSessionRecord = { origin, record };
       const existing = mergedIncoming.get(key);
-      if (existing === undefined || shouldReplaceSession(existing, candidate)) {
-        mergedIncoming.set(key, candidate);
-      }
+      mergedIncoming.set(key, mergeDuplicateSession(existing, candidate));
     }
   }
 
-  const incoming: IncomingLedgerRecord[] = Array.from(mergedIncoming.values());
+  const compacted = compactSessionRunsForLedger(Array.from(mergedIncoming.values(), ({ record }) => record));
+  const incoming: IncomingLedgerRecord[] = compacted.map((record) => ({
+    record, origin: record.source === "t3-cache" ? "t3-cache" : "native",
+  }));
   const upsertResult = await upsertLedgerSessions(agentyearHome, incoming);
 
   return {

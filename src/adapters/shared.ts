@@ -105,14 +105,10 @@ export function withSessionAncestors(
   records: readonly NormalizedSessionRecord[],
   parents: ReadonlyMap<string, string>,
 ): NormalizedSessionRecord[] {
-  const rootIdsWithUsage = new Set<string>();
-  const runs = records.map((record) => {
-    const ancestorIds = findAncestorIds(record.sessionId, parents);
-    const rootId = ancestorIds.at(-1) ?? record.sessionId;
-    if (totalTokenCount(record.totals) > 0) rootIdsWithUsage.add(rootId);
-    return { rootId, run: { ...record, run: { ...record.run, ancestorIds } } };
-  });
-  return runs.filter(({ rootId }) => rootIdsWithUsage.has(rootId)).map(({ run }) => run);
+  return records.map((record) => ({
+    ...record,
+    run: { ...record.run, ancestorIds: findAncestorIds(record.sessionId, parents) },
+  }));
 }
 
 function pickPeakLocalHour(

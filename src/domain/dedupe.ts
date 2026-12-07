@@ -1,4 +1,4 @@
-import { withMoreAncestry } from "./sessionRuns.js";
+import { withRunMetadata } from "./sessionRuns.js";
 import { totalTokenCount } from "./tokens.js";
 import type { NormalizedSessionRecord, RecordOrigin } from "./types.js";
 
@@ -103,6 +103,16 @@ export function shouldReplaceSession(
   );
 }
 
+export function mergeDuplicateSession(
+  existing: TaggedSessionRecord | undefined,
+  candidate: TaggedSessionRecord,
+): TaggedSessionRecord {
+  if (existing === undefined) return candidate;
+  const [preferred, fallback] = shouldReplaceSession(existing, candidate)
+    ? [candidate, existing] : [existing, candidate];
+  return { ...preferred, record: withRunMetadata(preferred.record, fallback.record) };
+}
+
 /**
  * Monotonic, idempotent ledger-upsert predicate (ARCHITECTURE.md §4 & §5):
  * replaces an archived record only when the candidate has equal or higher
@@ -195,13 +205,7 @@ export function mergeSessionRecords(
       const candidate: TaggedSessionRecord = { origin: batch.origin, record };
       const existing = merged.get(key);
 
-      if (existing === undefined) {
-        merged.set(key, candidate);
-      } else {
-        const [preferred, fallback] = shouldReplaceSession(existing, candidate)
-          ? [candidate, existing] : [existing, candidate];
-        merged.set(key, { ...preferred, record: withMoreAncestry(preferred.record, fallback.record) });
-      }
+      merged.set(key, mergeDuplicateSession(existing, candidate));
     }
   }
 

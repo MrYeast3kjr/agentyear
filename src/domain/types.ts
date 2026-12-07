@@ -53,6 +53,8 @@ export interface SessionRun {
   readonly ancestorIds: readonly string[];
   /** Connected activity under the idle-gap rule, including isolated timestamps. */
   readonly activitySpans?: readonly ActivitySpan[];
+  /** Activity from archived children that had no usage or tool calls. */
+  readonly childActivitySpans?: readonly ActivitySpan[];
 }
 
 /**

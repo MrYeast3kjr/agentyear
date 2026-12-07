@@ -13,12 +13,12 @@ import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import {
   mergeSessionRecords,
+  mergeDuplicateSession,
   sessionDedupeKey,
-  shouldReplaceSession,
   shouldUpsertLedgerSession,
   type TaggedSessionRecord,
 } from "../domain/dedupe.js";
-import { isSessionAncestorId, withMoreAncestry } from "../domain/sessionRuns.js";
+import { isSessionAncestorId, withRunMetadata } from "../domain/sessionRuns.js";
 import {
   PROVIDER_IDS,
   type BehavioralSignals,
@@ -118,7 +118,10 @@ function isSessionRun(value: unknown): value is SessionRun {
   if (!isRecord(value) || !Array.isArray(value.ancestorIds) || !value.ancestorIds.every(isSessionAncestorId)) {
     return false;
   }
-  const activity = value.activitySpans;
+  return isOptionalActivitySpans(value.activitySpans) && isOptionalActivitySpans(value.childActivitySpans);
+}
+
+function isOptionalActivitySpans(activity: unknown): boolean {
   return activity === undefined || (Array.isArray(activity) && activity.every((span: unknown) =>
     Array.isArray(span) && span.length === 2 &&
     typeof span[0] === "number" && Number.isFinite(span[0]) &&
@@ -237,6 +240,9 @@ function sanitizeRecordForLedger(
         ancestorIds: record.run.ancestorIds.filter(isSessionAncestorId),
         ...(record.run.activitySpans === undefined ? {} : {
           activitySpans: record.run.activitySpans.map(([start, end]) => [start, end]),
+        }),
+        ...(record.run.childActivitySpans === undefined ? {} : {
+          childActivitySpans: record.run.childActivitySpans.map(([start, end]) => [start, end]),
         }),
       },
     }),
@@ -671,9 +677,7 @@ export async function upsertLedgerSessions(
         const key = sessionDedupeKey(record);
         const tagged: TaggedSessionRecord = { origin: "ledger", record };
         const prev = recordMap.get(key);
-        if (prev === undefined || shouldReplaceSession(prev, tagged)) {
-          recordMap.set(key, tagged);
-        }
+        recordMap.set(key, mergeDuplicateSession(prev, tagged));
       }
 
       let dirty = false;
@@ -695,14 +699,14 @@ export async function upsertLedgerSessions(
           record: sanitizedRecord,
         };
         let updatedRecord = shouldUpsertLedgerSession(existing, candidate)
-          ? withMoreAncestry(preserveHistoricalPricing(existing.record, sanitizedRecord), existing.record)
-          : withMoreAncestry(existing.record, sanitizedRecord);
+          ? withRunMetadata(preserveHistoricalPricing(existing.record, sanitizedRecord), existing.record)
+          : withRunMetadata(existing.record, sanitizedRecord);
         const activitySpans = sanitizedRecord.run?.activitySpans;
         if (activitySpans !== undefined && updatedRecord.run?.activitySpans === undefined &&
             sameUsage(existing.record, sanitizedRecord)) {
           updatedRecord = {
             ...updatedRecord,
-            run: { ancestorIds: updatedRecord.run?.ancestorIds ?? [], activitySpans },
+            run: { ...updatedRecord.run, ancestorIds: updatedRecord.run?.ancestorIds ?? [], activitySpans },
           };
         }
         if (updatedRecord !== existing.record) {

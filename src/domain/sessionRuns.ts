@@ -1,6 +1,6 @@
 import { getLocalHour } from "./normalize.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
-import type { ActivitySpan, NormalizedSessionRecord, NormalizedTokens } from "./types.js";
+import type { ActivitySpan, NormalizedSessionRecord, NormalizedTokens, SourceId } from "./types.js";
 
 const SESSION_IDLE_CUTOFF_MS = 30 * 60_000;
 
@@ -70,25 +70,41 @@ export function findAncestorIds(id: string, parents: ReadonlyMap<string, string>
   return ancestors;
 }
 
-export function withMoreAncestry(
+export function withRunMetadata(
   record: NormalizedSessionRecord,
   other: NormalizedSessionRecord,
 ): NormalizedSessionRecord {
   const current = record.run?.ancestorIds ?? [];
   const found = other.run?.ancestorIds ?? [];
-  if (found.length <= current.length || !current.every((id, index) => id === found[index])) {
-    return record;
-  }
-  return { ...record, run: { ...record.run, ancestorIds: found } };
+  const ancestorIds = found.length > current.length && current.every((id, index) => id === found[index])
+    ? found : current;
+  const withAncestry = ancestorIds === current ? record : { ...record, run: { ...record.run, ancestorIds } };
+  return withChildActivity(withAncestry, other.run?.childActivitySpans ?? []);
 }
 
-function mergeFamily(rootId: string, members: readonly NormalizedSessionRecord[]): NormalizedSessionRecord {
-  const root = members.find((member) => member.sessionId === rootId);
-  const anchor = root ?? members.reduce((first, member) =>
+function withChildActivity(record: NormalizedSessionRecord, spans: readonly ActivitySpan[]): NormalizedSessionRecord {
+  if (spans.length === 0) return record;
+  const previous = record.run?.childActivitySpans ?? [];
+  const childActivitySpans = connectActivitySpans([...previous, ...spans]);
+  if (childActivitySpans.length === previous.length && childActivitySpans.every(([start, end], index) =>
+    previous[index]?.[0] === start && previous[index]?.[1] === end,
+  )) return record;
+  return { ...record, run: { ...record.run, ancestorIds: record.run?.ancestorIds ?? [], childActivitySpans } };
+}
+
+type GroupedSession = NormalizedSessionRecord & { readonly sources: readonly SourceId[] };
+
+function findFamilyAnchor(rootId: string, members: readonly NormalizedSessionRecord[]): NormalizedSessionRecord {
+  return members.find((member) => member.sessionId === rootId) ?? members.reduce((first, member) =>
     member.startedAtUtc < first.startedAtUtc ? member : first,
   );
-  if (members.length === 1 && root !== undefined) {
-    return root;
+}
+
+function mergeFamily(rootId: string, members: readonly NormalizedSessionRecord[]): GroupedSession {
+  const anchor = findFamilyAnchor(rootId, members);
+  const sources = [...new Set(members.map((member) => member.source))];
+  if (members.length === 1 && anchor.sessionId === rootId && anchor.run?.childActivitySpans === undefined) {
+    return { ...anchor, sources };
   }
 
   const models: Record<string, NormalizedTokens> = Object.create(null);
@@ -119,12 +135,19 @@ function mergeFamily(rootId: string, members: readonly NormalizedSessionRecord[]
     } else if (member.activeDurationMs !== undefined) {
       legacyDurationMs = Math.max(legacyDurationMs ?? 0, member.activeDurationMs);
     }
+    for (const span of member.run?.childActivitySpans ?? []) {
+      activity.push(span);
+      hasDuration ||= span[0] < span[1];
+      const end = new Date(span[1]).toISOString();
+      if (end > endedAtUtc) endedAtUtc = end;
+    }
   }
   // Pre-ancestry archives only have a duration total, so use it as a lower bound.
   const activeDurationMs = Math.max(legacyDurationMs ?? 0, sumActivitySpans(connectActivitySpans(activity)));
   const { run: _run, activeDurationMs: _anchorDuration, ...identity } = anchor;
   return {
     ...identity,
+    sources,
     sessionId: rootId,
     endedAtUtc,
     ...(hasDuration || activity.length > 1 ? { activeDurationMs } : {}),
@@ -142,10 +165,10 @@ function mergeFamily(rootId: string, members: readonly NormalizedSessionRecord[]
   };
 }
 
-export function groupSessionRuns(records: readonly NormalizedSessionRecord[]): NormalizedSessionRecord[] {
+function collectSessionFamilies(records: readonly NormalizedSessionRecord[], byYear = false) {
   const scopes = new Map<string, { records: NormalizedSessionRecord[]; parents: Map<string, string> }>();
   for (const record of records) {
-    const key = JSON.stringify([record.hostId, record.provider]);
+    const key = JSON.stringify([record.hostId, record.provider, byYear ? record.localDay.slice(0, 4) : null]);
     let scope = scopes.get(key);
     if (scope === undefined) {
       scope = { records: [], parents: new Map() };
@@ -156,7 +179,7 @@ export function groupSessionRuns(records: readonly NormalizedSessionRecord[]): N
     if (directParent !== undefined) scope.parents.set(record.sessionId, directParent);
   }
 
-  const sessions: NormalizedSessionRecord[] = [];
+  const allFamilies: [string, NormalizedSessionRecord[]][] = [];
   for (const { records: scopedRecords, parents } of scopes.values()) {
     for (const record of scopedRecords) {
       const ancestors = record.run?.ancestorIds ?? [];
@@ -172,11 +195,37 @@ export function groupSessionRuns(records: readonly NormalizedSessionRecord[]): N
       if (members === undefined) families.set(root, [record]);
       else members.push(record);
     }
-    for (const [root, members] of families) {
-      if (members.some((member) => member.run === undefined || totalTokenCount(member.totals) > 0)) {
-        sessions.push(mergeFamily(root, members));
+    for (const family of families) allFamilies.push(family);
+  }
+  return allFamilies;
+}
+
+function hasUsage(record: NormalizedSessionRecord): boolean {
+  return record.run === undefined || totalTokenCount(record.totals) > 0;
+}
+
+export function groupSessionRuns(records: readonly NormalizedSessionRecord[]): GroupedSession[] {
+  return collectSessionFamilies(records)
+    .filter(([, members]) => members.some(hasUsage))
+    .map(([root, members]) => mergeFamily(root, members));
+}
+
+export function compactSessionRunsForLedger(records: readonly NormalizedSessionRecord[]): NormalizedSessionRecord[] {
+  const archived: NormalizedSessionRecord[] = [];
+  for (const [root, members] of collectSessionFamilies(records, true)) {
+    if (!members.some(hasUsage)) continue;
+    const retained: NormalizedSessionRecord[] = [];
+    const activity: ActivitySpan[] = [];
+    for (const member of members) {
+      if (member.sessionId === root || hasUsage(member) ||
+          Object.values(member.behavior?.toolCalls ?? {}).some((count) => count > 0)) {
+        retained.push(member);
+      } else {
+        for (const span of member.run?.activitySpans ?? []) activity.push(span);
       }
     }
+    const anchor = findFamilyAnchor(root, retained);
+    for (const member of retained) archived.push(member === anchor ? withChildActivity(member, activity) : member);
   }
-  return sessions;
+  return archived;
 }

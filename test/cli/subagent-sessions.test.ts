@@ -70,6 +70,71 @@ async function codexRun(input: {
   ].join("\n"));
 }
 
+it("archives cache usage with native ancestry and reports both sources for a mixed family", async () => {
+  const ctx = await fixture();
+  const start = "2026-06-12T01:00:00Z";
+  await codexRun({
+    dir: ctx.rolloutDir, id: "root", model: "gpt-5-codex", output: 100,
+    source: "vscode", times: [start, "2026-06-12T01:01:00Z"],
+  });
+  const child = path.join(ctx.rolloutDir, "child.jsonl");
+  await writeFile(child, line(start, "session_meta", { id: "child", parent_thread_id: "root" }));
+  const userdata = path.join(path.dirname(ctx.codexHome), ".t3", "userdata");
+  await mkdir(userdata, { recursive: true });
+  const cache = path.join(userdata, "usage-scan-cache-v18.json");
+  await writeFile(cache, JSON.stringify({
+    version: 18,
+    models: ["gpt-5-codex"],
+    sessions: ["child"],
+    coveredSince: { codex: Date.parse(start) },
+    files: { [child]: { p: "codex", r: [[Date.parse(start), 0, 0, 10, 0, 0, 30, 0]] } },
+  }));
+
+  const live = await ctx.recap();
+  await ctx.run(["snapshot", "--quiet"]);
+  await rm(cache);
+  await rm(child);
+  expect(await ctx.recap()).toMatchObject({ sessionCount: 1, totals: { outputTokens: 130 } });
+  expect(live.providers[0]?.coverage).toMatchObject({
+    sources: ["codex", "t3-cache"], partial: true,
+  });
+});
+
+it("archives only the root row when children supply only ancestry or activity", async () => {
+  const ctx = await fixture();
+  const start = "2026-06-12T01:00:00Z";
+  const root = {
+    dir: ctx.rolloutDir, id: "root", model: "gpt-5-codex", output: 100,
+    source: "vscode", times: [start, "2026-06-12T01:01:00Z"],
+  } as const;
+  await codexRun(root);
+  const child = (id: string) => line(start, "session_meta", { id, parent_thread_id: "root" });
+  await writeFile(path.join(ctx.rolloutDir, "metadata-only.jsonl"), child("metadata-only"));
+  await writeFile(path.join(ctx.rolloutDir, "activity-only.jsonl"), [
+    child("activity-only"),
+    line("2026-06-12T01:03:00Z", "response_item", { type: "reasoning" }),
+    line("2026-06-12T01:05:00Z", "response_item", { type: "reasoning" }),
+  ].join("\n"));
+
+  const expected = {
+    sessionCount: 1, totals: { outputTokens: 100 },
+    longestSession: { sessionId: "root", durationMs: 4 * 60_000 },
+  };
+  expect(await ctx.recap()).toMatchObject(expected);
+  await ctx.run(["snapshot", "--quiet"]);
+  const host = (await readFile(path.join(ctx.agentyearHome, "host-id"), "utf8")).trim();
+  const ledger = path.join(ctx.agentyearHome, "ledger", "v1", host, "2026-06.jsonl");
+  const rows = (await readFile(ledger, "utf8")).trim().split("\n").map((row) => JSON.parse(row));
+  expect(rows.map((row) => row.sessionId)).toEqual(["root"]);
+  await rm(path.join(ctx.rolloutDir, "metadata-only.jsonl"));
+  await rm(path.join(ctx.rolloutDir, "activity-only.jsonl"));
+  expect(await ctx.recap()).toMatchObject(expected);
+  await codexRun({ ...root, output: 101 });
+  await ctx.run(["snapshot", "--quiet"]);
+  await rm(path.join(ctx.rolloutDir, "root.jsonl"));
+  expect(await ctx.recap()).toMatchObject({ ...expected, totals: { outputTokens: 101 } });
+});
+
 it("dedupes old Codex ledger rows before grouping nested subagents and snapshots their ancestry", async () => {
   const ctx = await fixture();
   const root = "root";
@@ -108,7 +173,8 @@ it("dedupes old Codex ledger rows before grouping nested subagents and snapshots
     sessionCount: 1,
     totals: { outputTokens: 150 },
     longestSession: { sessionId: root, durationMs: 11 * 60_000, localDay: "2026-06-11" },
-    peakLocalHour: 23,
+    peakActivityHour: 23,
+    peakStartHour: 23,
     topTools: [{ name: "read", calls: 3 }],
   };
   const live = await ctx.recap();
