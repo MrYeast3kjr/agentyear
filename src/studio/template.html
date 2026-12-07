@@ -243,13 +243,11 @@
 
       function buildCard(report, persona, hideUsd, format) {
         const providers = Array.isArray(report.providers) ? report.providers.filter(function (p) { return num(p.share) > 0; }) : [];
-        const startHours = persona.evidence.kind === "hours" ? persona.evidence.sessionsByHour : null;
-        const peakHour = startHours ? startHours.indexOf(Math.max(...startHours)) : report.peakLocalHour;
         const stats = [
           ["Sessions", fmtCount(report.sessionCount)],
           ["Active days", fmtCount(report.activeDays)],
           ["Best streak", fmtCount(report.longestStreakDays) + (report.longestStreakDays === 1 ? " day" : " days")],
-          [startHours ? "Peak start hour" : "Peak hour", fmtHour(peakHour) ?? "—"],
+          ["Peak activity hour", fmtHour(report.peakActivityHour) ?? "—"],
           ["Longest session", formatActiveDuration(report.longestSession?.durationMs) ?? "—"],
           ["Top model", report.topModel?.model ?? "—"],
         ];

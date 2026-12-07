@@ -28,6 +28,7 @@ interface SessionOverrides {
   readonly provider?: ProviderId;
   readonly source?: SourceId;
   readonly sessionId?: string;
+  readonly startedAtUtc?: string;
   readonly localDay?: string;
   readonly primaryModel?: string;
   readonly models?: Readonly<Record<string, NormalizedTokens>>;
@@ -60,7 +61,7 @@ function makeSession(overrides: SessionOverrides = {}): NormalizedSessionRecord 
     source: overrides.source ?? provider,
     sessionId: overrides.sessionId ?? "sess-1",
     workspaceHash: "abc123",
-    startedAtUtc: `${localDay}T12:00:00.000Z`,
+    startedAtUtc: overrides.startedAtUtc ?? `${localDay}T12:00:00.000Z`,
     endedAtUtc: `${localDay}T12:30:00.000Z`,
     ...(overrides.activeDurationMs === undefined
       ? {}
@@ -197,7 +198,8 @@ describe("aggregateRecap", () => {
       monthlyOutputTokens: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       peakMonthIndex: null,
       peakDay: null,
-      peakLocalHour: null,
+      peakActivityHour: null,
+      peakStartHour: null,
       longestSession: null,
       topTools: [],
       topModel: null,
@@ -509,7 +511,7 @@ describe("aggregateRecap", () => {
     });
   });
 
-  it("computes weighted peakLocalHour, longestSession with tie-breaking, and topTools", () => {
+  it("computes weighted peakActivityHour, peakStartHour, longestSession with tie-breaking, and topTools", () => {
     const report = aggregateRecap({
       year: 2026,
       hostTimeZone: "UTC",
@@ -517,7 +519,9 @@ describe("aggregateRecap", () => {
       sessions: [
         makeSession({
           sessionId: "s-b",
+          hostTimeZone: "UTC",
           localDay: "2026-03-01",
+          startedAtUtc: "2026-03-01T20:00:00.000Z",
           totals: makeTokens({ outputTokens: 500 }),
           activeDurationMs: 60_000,
           behavior: {
@@ -529,7 +533,9 @@ describe("aggregateRecap", () => {
         }),
         makeSession({
           sessionId: "s-a",
+          hostTimeZone: "UTC",
           localDay: "2026-03-02",
+          startedAtUtc: "2026-03-02T20:15:00.000Z",
           totals: makeTokens({ outputTokens: 500 }),
           activeDurationMs: 60_000,
           behavior: {
@@ -541,7 +547,9 @@ describe("aggregateRecap", () => {
         }),
         makeSession({
           sessionId: "s-zero-dur",
+          hostTimeZone: "UTC",
           localDay: "2026-03-03",
+          startedAtUtc: "2026-03-03T07:00:00.000Z",
           totals: makeTokens({ outputTokens: 9_999 }),
           activeDurationMs: 0,
           behavior: {
@@ -554,8 +562,10 @@ describe("aggregateRecap", () => {
       ],
     });
 
-    // Hour 9 has weight 10 + 1 = 11 vs hour 22 weight 10 -> peakLocalHour = 9
-    expect(report.peakLocalHour).toBe(9);
+    // Hour 9 has activity weight 10 + 1 = 11 vs hour 22 weight 10 -> peakActivityHour = 9
+    expect(report.peakActivityHour).toBe(9);
+    // Two sessions started at 20:xx vs one at 07:xx -> peakStartHour = 20
+    expect(report.peakStartHour).toBe(20);
 
     // s-a and s-b tie on durationMs (60_000) and outputTokens (500) -> sessionId asc picks "s-a"
     expect(report.longestSession).toEqual({
@@ -574,13 +584,15 @@ describe("aggregateRecap", () => {
     ]);
   });
 
-  it("tie-breaks peakLocalHour by lowest hour 0..23", () => {
+  it("tie-breaks peakActivityHour and peakStartHour by lowest hour 0..23", () => {
     const report = aggregateRecap({
       year: 2026,
       hostTimeZone: "UTC",
       sessions: [
         makeSession({
           sessionId: "late",
+          hostTimeZone: "UTC",
+          startedAtUtc: "2026-06-15T21:00:00.000Z",
           behavior: {
             toolCalls: {},
             durationMs: 1_000,
@@ -590,6 +602,8 @@ describe("aggregateRecap", () => {
         }),
         makeSession({
           sessionId: "early",
+          hostTimeZone: "UTC",
+          startedAtUtc: "2026-06-15T04:00:00.000Z",
           behavior: {
             toolCalls: {},
             durationMs: 1_000,
@@ -600,7 +614,8 @@ describe("aggregateRecap", () => {
       ],
     });
 
-    expect(report.peakLocalHour).toBe(2);
+    expect(report.peakActivityHour).toBe(2);
+    expect(report.peakStartHour).toBe(4);
   });
 
   it("handles token-only t3-cache sessions (behavior: null) gracefully", () => {
@@ -630,7 +645,8 @@ describe("aggregateRecap", () => {
     });
 
     expect(report.sessionCount).toBe(2);
-    expect(report.peakLocalHour).toBeNull();
+    expect(report.peakActivityHour).toBeNull();
+    expect(report.peakStartHour).toBe(9);
     expect(report.longestSession).toBeNull();
     expect(report.topTools).toEqual([]);
     expect(report.costUsd).toBeNull();

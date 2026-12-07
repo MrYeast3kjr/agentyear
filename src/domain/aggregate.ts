@@ -1,4 +1,4 @@
-import { formatLocalDay, parseUtcDayMs } from "./normalize.js";
+import { formatLocalDay, getLocalHour, parseUtcDayMs } from "./normalize.js";
 import { derivePersonas } from "./persona.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
 import type {
@@ -6,7 +6,9 @@ import type {
   ModelSummary,
   NormalizedSessionRecord,
   NormalizedTokens,
+  PeakActivityHour,
   PeakDaySummary,
+  PeakStartHour,
   ProviderCoverage,
   ProviderId,
   ProviderSummary,
@@ -64,6 +66,19 @@ export interface StreakSummary {
 
 function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function pickPeakHour(counts: readonly number[]): number | null {
+  let bestHour: number | null = null;
+  let bestCount = 0;
+  for (let hour = 0; hour < 24; hour += 1) {
+    const count = counts[hour] ?? 0;
+    if (count > bestCount) {
+      bestCount = count;
+      bestHour = hour;
+    }
+  }
+  return bestHour;
 }
 
 // `share` is output share, so rankings must follow output tokens or the first
@@ -251,8 +266,8 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   const monthlyTokens = new Array<number>(12).fill(0);
   const monthlyOutputTokens = new Array<number>(12).fill(0);
   const dayBuckets = new Map<string, DayAccumulator>();
-  const hourWeights = new Array<number>(24).fill(0);
-  let hasBehaviorHour = false;
+  const activityHourWeights = new Array<number>(24).fill(0);
+  const startHourCounts = new Array<number>(24).fill(0);
 
   let longestSession: LongestSessionSummary | null = null;
   const toolTotals = new Map<string, number>();
@@ -305,6 +320,13 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
       });
     }
 
+    try {
+      const startHour = getLocalHour(session.startedAtUtc, session.hostTimeZone);
+      startHourCounts[startHour] = (startHourCounts[startHour] ?? 0) + 1;
+    } catch {
+      // Malformed start times or zones still contribute to non-hour aggregates.
+    }
+
     if (session.behavior !== null) {
       const hour = session.behavior.peakLocalHour;
       if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
@@ -312,8 +334,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
           ? session.behavior.messageCount
           : 0;
         const weight = Math.max(1, rawWeight);
-        hourWeights[hour] = (hourWeights[hour] ?? 0) + weight;
-        hasBehaviorHour = true;
+        activityHourWeights[hour] = (activityHourWeights[hour] ?? 0) + weight;
       }
 
       for (const [toolName, calls] of Object.entries(
@@ -472,17 +493,14 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     }
   }
 
-  let peakLocalHour: number | null = null;
-  if (hasBehaviorHour) {
-    let bestWeight = -1;
-    for (let hour = 0; hour < 24; hour += 1) {
-      const weight = hourWeights[hour] ?? 0;
-      if (weight > bestWeight) {
-        bestWeight = weight;
-        peakLocalHour = hour;
-      }
-    }
-  }
+  const rawPeakActivityHour = pickPeakHour(activityHourWeights);
+  const peakActivityHour: PeakActivityHour | null =
+    rawPeakActivityHour === null
+      ? null
+      : (rawPeakActivityHour as PeakActivityHour);
+  const rawPeakStartHour = pickPeakHour(startHourCounts);
+  const peakStartHour: PeakStartHour | null =
+    rawPeakStartHour === null ? null : (rawPeakStartHour as PeakStartHour);
 
   const rawTopToolsLimit = options.topToolsLimit ?? DEFAULT_TOP_TOOLS_LIMIT;
   const topToolsLimit = Number.isFinite(rawTopToolsLimit)
@@ -633,7 +651,8 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     monthlyOutputTokens,
     peakMonthIndex,
     peakDay,
-    peakLocalHour,
+    peakActivityHour,
+    peakStartHour,
     longestSession,
     topTools,
     topModel: models[0] ?? null,
