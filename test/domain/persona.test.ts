@@ -212,7 +212,8 @@ describe("personas over synthetic heavy-cache profiles", () => {
     const report = synthesize({
       days: everyOtherWeekday, hour: (n) => n % 2 === 0 ? start : 14, messagePeakHour: messagePeak,
     });
-    expect(report.peakLocalHour).toBe(messagePeak);
+    expect(report.peakActivityHour).toBe(messagePeak);
+    expect(report.peakStartHour).toBe(Math.min(start, 14));
     expect(report.persona).toMatchObject({
       id, line: `50% of your sessions started between ${window}.`, evidence: { kind: "hours" },
     });

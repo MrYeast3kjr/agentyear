@@ -25,6 +25,19 @@ export interface NormalizedTokens {
   readonly reasoningTokens: number;
 }
 
+declare const peakActivityHourBrand: unique symbol;
+declare const peakStartHourBrand: unique symbol;
+
+/** 0..23 local hour with the most message activity (weighted by session message count). */
+export type PeakActivityHour = number & {
+  readonly [peakActivityHourBrand]: "PeakActivityHour";
+};
+
+/** 0..23 local hour when the most sessions started. */
+export type PeakStartHour = number & {
+  readonly [peakStartHourBrand]: "PeakStartHour";
+};
+
 export interface BehavioralSignals {
   readonly toolCalls: Readonly<Record<string, number>>;
   /** Elapsed span retained for v1 ledger compatibility. */
@@ -226,7 +239,8 @@ export interface RecapReport {
   readonly monthlyOutputTokens: readonly number[];
   readonly peakMonthIndex: number | null;
   readonly peakDay: PeakDaySummary | null;
-  readonly peakLocalHour: number | null;
+  readonly peakActivityHour: PeakActivityHour | null;
+  readonly peakStartHour: PeakStartHour | null;
   readonly longestSession: LongestSessionSummary | null;
   readonly topTools: readonly ToolUsageSummary[];
   readonly topModel: ModelSummary | null;

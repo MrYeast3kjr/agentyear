@@ -4,7 +4,12 @@ import type {
   CheckedAdapterLocation,
 } from "../adapters/locations.js";
 import { formatActiveDuration } from "../domain/duration.js";
-import type { ProviderId, RecapReport } from "../domain/types.js";
+import type {
+  PeakActivityHour,
+  PeakStartHour,
+  ProviderId,
+  RecapReport,
+} from "../domain/types.js";
 
 const QUOTED_PATH_PATTERN = /(["'`])[^"'`\r\n]*[\\/][^"'`\r\n]*\1/g;
 const ABSOLUTE_PATH_SOURCE = String.raw`(?:[A-Za-z]:[\\/]|\\\\|(?<![\w.:~-])\/)`;
@@ -160,6 +165,14 @@ function formatDateSpan(
   return `${earliestDay}..${latestDay}`;
 }
 
+function formatPeakActivityStat(hour: PeakActivityHour, style: Styler): string {
+  return `${style.dim("Peak activity hour:")} ${style.bold(`${String(hour).padStart(2, "0")}:00`)}`;
+}
+
+function formatPeakStartStat(hour: PeakStartHour, style: Styler): string {
+  return `${style.dim("Peak start hour:")} ${style.bold(`${String(hour).padStart(2, "0")}:00`)}`;
+}
+
 export function renderTerminalSummary(
   report: RecapReport,
   options?: RenderTerminalOptions,
@@ -243,9 +256,11 @@ export function renderTerminalSummary(
   }
 
   const behaviorParts: string[] = [];
-  if (report.peakLocalHour !== null) {
-    const hourLabel = `${String(report.peakLocalHour).padStart(2, "0")}:00`;
-    behaviorParts.push(`${style.dim("Peak hour:")} ${style.bold(hourLabel)}`);
+  if (report.peakActivityHour !== null) {
+    behaviorParts.push(formatPeakActivityStat(report.peakActivityHour, style));
+  }
+  if (report.peakStartHour !== null) {
+    behaviorParts.push(formatPeakStartStat(report.peakStartHour, style));
   }
   if (report.longestSession !== null) {
     const ls = report.longestSession;
