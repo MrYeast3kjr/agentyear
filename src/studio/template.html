@@ -76,6 +76,7 @@
       <div class="group">
         <button id="btn-whats-on-card" type="button" disabled>What's on this card</button>
         <button id="btn-copy-png" type="button" disabled>Copy PNG</button>
+        <button id="btn-share-x" type="button" disabled>Share on X</button>
         <button id="btn-download-png" class="primary" type="button" disabled>Download PNG</button>
       </div>
     </header>
@@ -101,6 +102,25 @@
   </dialog>
 
   <script>/*@duration*/</script>
+  <script>
+    function fmtTokens(n) {
+      const v = typeof n === "number" && Number.isFinite(n) ? n : 0;
+      if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
+      if (v >= 1e6) return (v / 1e6).toFixed(v >= 100e6 ? 0 : 1) + "M";
+      if (v >= 1e3) return (v / 1e3).toFixed(v >= 100e3 ? 0 : 1) + "K";
+      return Math.round(v).toLocaleString("en-US");
+    }
+    function buildXShareUrl(report, persona) {
+      const text =
+        "My " + report.year + " with AI coding agents: " + persona.title + ". " +
+        fmtTokens(report.totals && report.totals.outputTokens) +
+        " output tokens. Get yours: npx agentyear";
+      const url = new URL("https://x.com/intent/post");
+      url.searchParams.set("text", text);
+      url.searchParams.set("url", "https://github.com/ValenFelizia/agentyear");
+      return url.toString();
+    }
+  </script>
   <script>
     (function () {
       "use strict";
@@ -150,13 +170,6 @@
       }
       function fmtCount(n) {
         return Math.round(num(n)).toLocaleString("en-US");
-      }
-      function fmtTokens(n) {
-        const v = num(n);
-        if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
-        if (v >= 1e6) return (v / 1e6).toFixed(v >= 100e6 ? 0 : 1) + "M";
-        if (v >= 1e3) return (v / 1e3).toFixed(v >= 100e3 ? 0 : 1) + "K";
-        return fmtCount(v);
       }
       function fmtUsd(n) {
         if (typeof n !== "number" || !Number.isFinite(n)) return null;
@@ -834,11 +847,11 @@
       }
 
       let toastTimer = null;
-      function toast(msg) {
+      function toast(msg, durationMs) {
         const el = document.getElementById("toast");
         el.textContent = msg;
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(function () { el.textContent = ""; }, 3200);
+        toastTimer = setTimeout(function () { el.textContent = ""; }, durationMs || 3200);
       }
 
       function exportName() {
@@ -894,7 +907,7 @@
         document.title = "agentyear " + state.report.year;
         status.hidden = true;
         canvas.hidden = false;
-        ["btn-whats-on-card", "btn-copy-png", "btn-download-png"].forEach(function (id) {
+        ["btn-whats-on-card", "btn-copy-png", "btn-share-x", "btn-download-png"].forEach(function (id) {
           document.getElementById(id).disabled = false;
         });
         if (state.report.hasPartialCoverage) {
@@ -919,7 +932,7 @@
       });
       document.getElementById("btn-close-privacy").addEventListener("click", function () { dialog.close(); });
 
-      document.getElementById("btn-download-png").addEventListener("click", function () {
+      function downloadPng(onDownloaded) {
         const name = exportName();
         const size = exportSize();
         canvas.toBlob(function (blob) {
@@ -930,8 +943,23 @@
           a.href = url;
           a.click();
           setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-          toast("Downloaded " + name + " (" + size + ")");
+          onDownloaded(name, size);
         }, "image/png");
+      }
+
+      document.getElementById("btn-download-png").addEventListener("click", function () {
+        downloadPng(function (name, size) {
+          toast("Downloaded " + name + " (" + size + ")");
+        });
+      });
+
+      document.getElementById("btn-share-x").addEventListener("click", function () {
+        if (!state.report) return;
+        const intentUrl = buildXShareUrl(state.report, currentPersona());
+        downloadPng(function (name) {
+          toast("Downloaded " + name + " — attach it to your post on X", 8000);
+        });
+        window.open(intentUrl, "_blank", "noopener,noreferrer");
       });
 
       document.getElementById("btn-copy-png").addEventListener("click", async function () {

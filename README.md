@@ -26,9 +26,13 @@
 
 ## Get your recap
 
+Ask your agent (Claude Code, Codex, OpenCode…): `run npx agentyear`. It runs locally and opens the studio in your browser. Or run it in a terminal:
+
 ```bash
 npx agentyear
 ```
+
+No Node installed? `bunx agentyear` works if you have Bun; otherwise install [Node 22+](https://nodejs.org).
 
 agentyear reads the session history your agents already keep on disk, prints a summary in the terminal, and opens a local page where you can export your recap card as a PNG, in landscape or story format. Hide the dollar amounts with one click before you share it.
 
