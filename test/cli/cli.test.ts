@@ -140,6 +140,78 @@ describe("agentyear CLI E2E", () => {
     expect(report.sessionCount).toBeGreaterThanOrEqual(4);
   });
 
+  it("reports active time for a resumed session and backfills its archived copy without repricing", async () => {
+    const ctx = await createFixtureIo();
+    const agentyearHome = path.join(ctx.io.homeDir, "agentyear");
+    const claudeDir = path.join(ctx.io.homeDir, "claude");
+    const projects = path.join(claudeDir, "projects", "fixture");
+    await mkdir(projects, { recursive: true });
+    const messages = [
+      "2026-06-01T12:00:00Z",
+      "2026-06-01T12:05:00Z",
+      "2026-06-15T12:00:00Z",
+      "2026-06-15T12:30:00Z",
+    ].map((timestamp, index) =>
+      JSON.stringify({
+        type: "assistant",
+        sessionId: "resumed",
+        timestamp,
+        message: {
+          id: `msg-${index}`,
+          model: "claude-sonnet-4-6",
+          usage: { input_tokens: 100, output_tokens: 100 },
+        },
+      }),
+    );
+    await writeFile(path.join(projects, "resumed.jsonl"), messages.join("\n"));
+
+    const env = { AGENTYEAR_HOME: agentyearHome, CLAUDE_CONFIG_DIR: claudeDir };
+    const io = { ...ctx.io, env };
+    const ledgerOnlyIo = {
+      ...io,
+      env: { ...env, CLAUDE_CONFIG_DIR: path.join(ctx.io.homeDir, "empty-claude") },
+    };
+    const recap = async (recapIo: typeof io) => {
+      const offset = ctx.getStdout().length;
+      expect(await runCli(["--json"], recapIo)).toBe(0);
+      return JSON.parse(ctx.getStdout().slice(offset)) as RecapReport;
+    };
+
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    expect(ctx.getStdout()).toContain("Longest session: 35m (claude/claude-sonnet-4-6)");
+    const expectedLongest = {
+      sessionId: "resumed",
+      durationMs: 35 * 60_000,
+    };
+    expect((await recap(io)).longestSession).toMatchObject(expectedLongest);
+
+    expect(await runCli(["snapshot", "--quiet"], io)).toBe(0);
+    const hostId = (await readFile(path.join(agentyearHome, "host-id"), "utf8")).trim();
+    const ledgerFile = path.join(agentyearHome, "ledger", "v1", hostId, "2026-06.jsonl");
+    const legacy: Record<string, unknown> = JSON.parse(await readFile(ledgerFile, "utf8"));
+    delete legacy["activeDurationMs"];
+    legacy["costUsd"] = 2.5;
+    legacy["cacheSavingsUsd"] = 0.25;
+    legacy["pricingVersion"] = "archived-rates";
+    await writeFile(ledgerFile, JSON.stringify(legacy) + "\n");
+
+    expect(await recap(ledgerOnlyIo)).toMatchObject({
+      sessionCount: 1,
+      costUsd: 2.5,
+      longestSession: null,
+    });
+    expect(await runCli(["snapshot", "--quiet"], io)).toBe(0);
+    expect(await recap(ledgerOnlyIo)).toMatchObject({
+      sessionCount: 1,
+      costUsd: 2.5,
+      cacheSavingsUsd: 0.25,
+      longestSession: expectedLongest,
+    });
+    expect(JSON.parse(await readFile(ledgerFile, "utf8"))).toMatchObject({
+      pricingVersion: "archived-rates",
+    });
+  });
+
   it("explains which sessions the USD estimate excludes and names their most common models", async () => {
     const ctx = await createFixtureIo();
     const projects = path.join(ctx.io.homeDir, "projects", "fixture");
@@ -160,7 +232,7 @@ describe("agentyear CLI E2E", () => {
       await writeFile(path.join(projects, `${id}.jsonl`), rows.join("\n"));
     };
     await writeSession("excluded-1", ["unpriced-zeta", "unpriced-alpha"]);
-    await writeSession("excluded-2", ["unpriced-zeta", "unpriced-gamma"]);
+    await writeSession("excluded-2", ["unpriced-zeta", "unknown"]);
     await writeSession("excluded-3", ["unpriced-zeta", "unpriced-alpha"]);
     await writeSession("excluded-4", ["unpriced-omega"]);
     const io = {
@@ -182,7 +254,7 @@ describe("agentyear CLI E2E", () => {
     const output = ctx.getStdout().slice(unpricedOutput.length);
     expect(output).toContain("Est. API value: $0.02");
     expect(output).toContain(
-      "USD estimate excludes 4 unpriced sessions. Top models in those sessions: unpriced-zeta, unpriced-alpha, unpriced-gamma",
+      "USD estimate excludes 4 unpriced sessions. Top models in those sessions: unpriced-zeta, unpriced-alpha, unknown model",
     );
     expect(output).not.toContain("unpriced-companion");
     expect(output).not.toContain("unpriced-omega");
