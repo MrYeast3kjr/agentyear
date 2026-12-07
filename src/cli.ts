@@ -323,36 +323,43 @@ export async function runCli(
   argv: readonly string[],
   io?: Partial<CliIo>,
 ): Promise<number> {
-  const env = io?.env ?? process.env;
   const homeDir = io?.homeDir ?? os.homedir();
-  const stdout =
-    io?.stdout ??
-    ((text: string) => {
-      process.stdout.write(text);
-    });
   const stderr =
     io?.stderr ??
     ((text: string) => {
       process.stderr.write(text);
     });
-  const isTTY = io?.isTTY ?? Boolean(process.stdout.isTTY);
-  const isStdinTTY = io?.isStdinTTY ?? io?.isTTY ?? Boolean(process.stdin.isTTY);
-  const isInteractive = isTTY && isStdinTTY;
-  const now = io?.now ?? new Date();
-  const hostTimeZone =
-    io?.hostTimeZone ??
-    (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-  const openUrl = io?.openUrl ?? openBrowser;
-  const keepAlive = io?.keepAlive;
-
-  let parsed: ParsedCliArgs;
   try {
-    parsed = parseCliArgs(argv);
+    return await runCommand(argv, { ...io, homeDir, stderr });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    stderr(`agentyear: ${message}\n`);
+    stderr(`agentyear: ${sanitizeWarning(message, homeDir)}\n`);
     return 1;
   }
+}
+
+async function runCommand(
+  argv: readonly string[],
+  io: Partial<CliIo> & Pick<CliIo, "homeDir" | "stderr">,
+): Promise<number> {
+  const { homeDir, stderr } = io;
+  const env = io.env ?? process.env;
+  const stdout =
+    io.stdout ??
+    ((text: string) => {
+      process.stdout.write(text);
+    });
+  const isTTY = io.isTTY ?? Boolean(process.stdout.isTTY);
+  const isStdinTTY = io.isStdinTTY ?? io.isTTY ?? Boolean(process.stdin.isTTY);
+  const isInteractive = isTTY && isStdinTTY;
+  const now = io.now ?? new Date();
+  const hostTimeZone =
+    io.hostTimeZone ??
+    (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const openUrl = io.openUrl ?? openBrowser;
+  const keepAlive = io.keepAlive;
+
+  const parsed = parseCliArgs(argv);
 
   if (parsed.help) {
     stdout(USAGE_TEXT);
@@ -418,7 +425,7 @@ export async function runCli(
     let applySettings = planned.length > 0;
     let nonInteractiveBlocked = false;
     if (planned.length > 0 && !parsed.yes) {
-      if (io?.confirm) {
+      if (io.confirm) {
         applySettings = await io.confirm("Apply these settings changes?");
       } else if (isInteractive) {
         applySettings = await promptInteractiveConfirm(
@@ -461,14 +468,7 @@ export async function runCli(
     return 0;
   }
 
-  let targetYear: number;
-  try {
-    targetYear = resolveTargetYear(now, parsed.year, hostTimeZone);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    stderr(`agentyear: ${message}\n`);
-    return 1;
-  }
+  const targetYear = resolveTargetYear(now, parsed.year, hostTimeZone);
 
   const sinceUtcMs = Date.UTC(targetYear - 1, 11, 30);
   const untilUtcMs = Date.UTC(targetYear + 1, 0, 2);
@@ -513,7 +513,7 @@ export async function runCli(
   const useColor = isTTY && !env["NO_COLOR"];
   if (report.activeDays === 0 && report.sessionCount === 0) {
     const [locations, availableYears] = await Promise.all([
-      listCheckedAdapterLocations(env, homeDir, io?.platform),
+      listCheckedAdapterLocations(env, homeDir, io.platform),
       findAvailableYears({
         env,
         homeDir,
@@ -590,14 +590,7 @@ function isMainModule(): boolean {
 }
 
 if (isMainModule()) {
-  runCli(process.argv.slice(2)).then(
-    (code) => {
-      process.exitCode = code;
-    },
-    (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`agentyear: ${message}\n`);
-      process.exitCode = 1;
-    },
-  );
+  runCli(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
+  });
 }
