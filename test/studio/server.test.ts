@@ -664,25 +664,44 @@ describe("studio loopback server E2E", () => {
 
     const { elementsById, drawnCanvasStrings, drawnRoundRects } = await runStudioPage(report);
 
-    // Horizontal pass: 41 cells drawn (6 accent, 4 neutral muted, 31 idle), future days omitted.
+    // Horizontal pass: 41 grid cells (6 accent, 4 single-agent, 31 idle) + 2 legend squares (1 accent, 1 single-agent).
     expect(drawnCanvasStrings).toContain("DAYS WITH 2+ AGENTS · 60%");
+    expect(drawnCanvasStrings).toContain("2+ AGENTS");
+    expect(drawnCanvasStrings).toContain("1 AGENT");
+    expect(drawnCanvasStrings).toContain(" Claude Code ");
+    expect(drawnCanvasStrings).toContain(" Codex ");
     expect(drawnCanvasStrings).not.toContain("AGENT MIX BY MONTH");
-    expect(drawnRoundRects).toHaveLength(41);
-    expect(drawnRoundRects.filter((r) => r.fillStyle === report.persona.accent)).toHaveLength(6);
+    expect(drawnRoundRects).toHaveLength(43);
+    expect(drawnRoundRects.filter((r) => r.fillStyle === report.persona.accent)).toHaveLength(7);
     expect(drawnRoundRects.filter((r) => r.fillStyle === "#1a1a1d")).toHaveLength(31);
-    const singleAgentCells = drawnRoundRects.filter(
+    const singleAgentRects = drawnRoundRects.filter(
       (r) => r.fillStyle !== report.persona.accent && r.fillStyle !== "#1a1a1d",
     );
-    expect(singleAgentCells).toHaveLength(4);
+    expect(singleAgentRects).toHaveLength(5);
+    const singleAgentRgb = /^rgb\((\d+),(\d+),(\d+)\)$/.exec(singleAgentRects[0]!.fillStyle);
+    expect(singleAgentRgb).not.toBeNull();
+    // Clearly lighter than idle (#1a1a1d => 26) while staying well below text (#ecebe6 => 236).
+    expect(Number(singleAgentRgb![1])).toBeGreaterThanOrEqual(85);
+    expect(Number(singleAgentRgb![1])).toBeLessThanOrEqual(120);
+    expect(new Set(singleAgentRects.map((r) => r.fillStyle)).size).toBe(1);
 
-    // Switch to Story format and verify the same grid counts and label draw there too.
+    // Switch to Story format and verify the same grid counts, legend, and agent names draw there too.
     drawnCanvasStrings.length = 0;
     drawnRoundRects.length = 0;
     elementsById.get("btn-story")!.click();
     expect(drawnCanvasStrings).toContain("DAYS WITH 2+ AGENTS · 60%");
-    expect(drawnRoundRects).toHaveLength(41);
-    expect(drawnRoundRects.filter((r) => r.fillStyle === report.persona.accent)).toHaveLength(6);
+    expect(drawnCanvasStrings).toContain("2+ AGENTS");
+    expect(drawnCanvasStrings).toContain("1 AGENT");
+    expect(drawnCanvasStrings).toContain(" Claude Code ");
+    expect(drawnCanvasStrings).toContain(" Codex ");
+    expect(drawnRoundRects).toHaveLength(43);
+    expect(drawnRoundRects.filter((r) => r.fillStyle === report.persona.accent)).toHaveLength(7);
     expect(drawnRoundRects.filter((r) => r.fillStyle === "#1a1a1d")).toHaveLength(31);
+    expect(
+      drawnRoundRects.filter(
+        (r) => r.fillStyle !== report.persona.accent && r.fillStyle !== "#1a1a1d",
+      ),
+    ).toHaveLength(5);
 
     // "What's on this card" dialog reflects the new evidence chart title.
     elementsById.get("btn-whats-on-card")!.click();

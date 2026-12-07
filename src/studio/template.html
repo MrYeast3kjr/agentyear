@@ -417,6 +417,83 @@
         return 7 * s.cellH + 6 * s.cellGap;
       }
 
+      function singleAgentCellColor() {
+        return mix(C.text, C.cellBase, 0.35);
+      }
+
+      function drawMultiAgentLegend(ctx, rightX, top, s, accent) {
+        const o = { size: s.label, family: "mono", spacing: s.label * 0.12, color: C.label };
+        const lh = normalLineHeight(ctx, o);
+        const sq = Math.round(s.label * 0.72);
+        const sqGap = Math.round(s.label * 0.55);
+        const itemGap = Math.round(s.label * 1.45);
+        const items = [
+          { label: "2+ AGENTS", color: accent },
+          { label: "1 AGENT", color: singleAgentCellColor() },
+        ];
+        const totalW = items.reduce(function (acc, item, i) {
+          return acc + sq + sqGap + width(ctx, item.label, o) + (i > 0 ? itemGap : 0);
+        }, 0);
+        let cx = rightX - totalW;
+        const sqY = top + (lh - sq) / 2;
+        items.forEach(function (item, i) {
+          if (i > 0) cx += itemGap;
+          roundRect(ctx, cx, sqY, sq, sq, s.cellRadius, item.color);
+          cx += sq + sqGap;
+          cx += draw(ctx, item.label, cx, top, o);
+        });
+      }
+
+      function agentMixLineMetrics(ctx, card, maxW, o, allowWrap, lineGap) {
+        const lh = normalLineHeight(ctx, o);
+        if (card.mix.length === 0) return { height: 0, lines: [] };
+        const sep = " · ";
+        const sepW = width(ctx, sep, o);
+        const pctO = Object.assign({}, o, { color: C.text });
+        const lines = [];
+        let current = [];
+        let cx = 0;
+        card.mix.forEach(function (m) {
+          const pct = fmtPct(m.share);
+          const label = " " + m.label + " ";
+          const itemW = o.size * 0.64 + width(ctx, label, o) + width(ctx, pct, pctO);
+          const needed = current.length > 0 ? sepW + itemW : itemW;
+          if (allowWrap && current.length > 0 && cx + needed > maxW) {
+            lines.push(current);
+            current = [{ m: m, label: label, pct: pct }];
+            cx = itemW;
+          } else {
+            current.push({ m: m, label: label, pct: pct });
+            cx += needed;
+          }
+        });
+        if (current.length > 0) lines.push(current);
+        return {
+          height: lines.length * lh + Math.max(0, lines.length - 1) * lineGap,
+          lines: lines,
+        };
+      }
+
+      function drawAgentMixLine(ctx, card, x, top, maxW, o, allowWrap, lineGap) {
+        const metrics = agentMixLineMetrics(ctx, card, maxW, o, allowWrap, lineGap);
+        if (metrics.lines.length === 0) return 0;
+        const lh = normalLineHeight(ctx, o);
+        const sepO = Object.assign({}, o, { color: C.label });
+        const pctO = Object.assign({}, o, { color: C.text });
+        let cy = top;
+        metrics.lines.forEach(function (items) {
+          let cx = x;
+          items.forEach(function (item, i) {
+            if (i > 0) cx += draw(ctx, " · ", cx, cy, sepO);
+            cx += dot(ctx, cx, cy, o, item.m.color);
+            cx += draw(ctx, item.label, cx, cy, o);
+            cx += draw(ctx, item.pct, cx, cy, pctO);
+          });
+          cy += lh + lineGap;
+        });
+        return metrics.height;
+      }
+
       function drawGrid(ctx, ev, x, top, w, s, accent) {
         const multiAgent = ev.kind === "multi-agent-days";
         const streak = ev.kind === "streak-grid";
@@ -429,7 +506,7 @@
         const cols = Math.ceil((offset + days.length) / 7);
         const cw = Math.min(s.cellMaxW, (w - s.cellGap * (cols - 1)) / cols);
         const max = multiAgent ? 0 : Math.max.apply(null, days.concat([0]));
-        const singleAgentColor = mix(C.text, C.cellBase, 0.25);
+        const singleAgentColor = singleAgentCellColor();
         days.forEach(function (value, i) {
           if (i > lastDayIndex) return;
           const slot = offset + i;
@@ -627,9 +704,22 @@
         const bottom = footRuleY - 18;
         const labelH = normalLineHeight(ctx, { size: H_SIZES.label, family: "mono" });
         const ev = p.evidence;
-        const evTop = bottom - (labelH + 10 + chartHeight(ctx, ev, H_SIZES));
+        const isMultiAgent = ev.kind === "multi-agent-days";
+        const mixLineO = { size: H_SIZES.label, family: "mono", spacing: H_SIZES.label * 0.04, color: C.muted };
+        const mixLineH = isMultiAgent && card.mix.length > 0
+          ? agentMixLineMetrics(ctx, card, colW, mixLineO, false, 0).height + 10
+          : 0;
+        const evTop = bottom - (labelH + 10 + mixLineH + chartHeight(ctx, ev, H_SIZES));
         drawLabel(ctx, evidenceTitle(ev, card.year), X, evTop, H_SIZES);
-        drawEvidence(ctx, ev, X, evTop + labelH + 10, colW, isGridEvidence(ev) ? gridHeight(H_SIZES) : H_SIZES.chart, H_SIZES, p.accent);
+        if (isMultiAgent) {
+          drawMultiAgentLegend(ctx, X + colW, evTop, H_SIZES, p.accent);
+        }
+        let chartTop = evTop + labelH + 10;
+        if (mixLineH > 0) {
+          drawAgentMixLine(ctx, card, X, chartTop, colW, mixLineO, false, 0);
+          chartTop += mixLineH;
+        }
+        drawEvidence(ctx, ev, X, chartTop, colW, isGridEvidence(ev) ? gridHeight(H_SIZES) : H_SIZES.chart, H_SIZES, p.accent);
 
         if (p.id === "multi-agent-conductor") {
           const rowO = { size: 14, color: C.muted };
@@ -738,8 +828,16 @@
         });
         y += statRows * statRowH + sectionGap;
 
+        const isMultiAgent = ev.kind === "multi-agent-days";
         drawLabel(ctx, evidenceTitle(ev, card.year), X, y, S_SIZES);
-        y += labelH + 18;
+        if (isMultiAgent) {
+          drawMultiAgentLegend(ctx, R, y, S_SIZES, p.accent);
+        }
+        y += labelH + (isMultiAgent ? 14 : 18);
+        if (isMultiAgent && card.mix.length > 0) {
+          const mixLineO = { size: S_SIZES.label, family: "mono", spacing: S_SIZES.label * 0.04, color: C.muted };
+          y += drawAgentMixLine(ctx, card, X, y, w, mixLineO, true, 8) + 16;
+        }
         const lowerBlocksH = axisH + sectionGap + labelH + 22 + sideBody;
         const room = footRuleY - STORY_MIN_FOOT_GAP - y - lowerBlocksH;
         const chartH = isGrid ? gridHeight(S_SIZES) : Math.max(STORY_MIN_CHART, Math.min(S_SIZES.chart, room));
