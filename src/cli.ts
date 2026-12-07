@@ -35,6 +35,7 @@ const CLI_VERSION = "0.1.0";
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60_000;
+const EXIT_CONFIRMATION_REQUIRED = 2;
 
 const USAGE_TEXT = [
   "Usage: agentyear [command] [options]",
@@ -74,6 +75,7 @@ export interface CliIo {
   readonly stdout: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly isTTY: boolean;
+  readonly isStdinTTY?: boolean | undefined;
   readonly now?: Date | undefined;
   readonly hostTimeZone?: string | undefined;
   readonly openUrl?: ((url: string) => void) | undefined;
@@ -321,6 +323,8 @@ export async function runCli(
       process.stderr.write(text);
     });
   const isTTY = io?.isTTY ?? Boolean(process.stdout.isTTY);
+  const isStdinTTY = io?.isStdinTTY ?? io?.isTTY ?? Boolean(process.stdin.isTTY);
+  const isInteractive = isTTY && isStdinTTY;
   const now = io?.now ?? new Date();
   const hostTimeZone =
     io?.hostTimeZone ??
@@ -399,18 +403,17 @@ export async function runCli(
     }
 
     let applySettings = planned.length > 0;
+    let nonInteractiveBlocked = false;
     if (planned.length > 0 && !parsed.yes) {
       if (io?.confirm) {
         applySettings = await io.confirm("Apply these settings changes?");
-      } else if (isTTY) {
+      } else if (isInteractive) {
         applySettings = await promptInteractiveConfirm(
           "Apply these settings changes?",
         );
       } else {
         applySettings = false;
-        stdout(
-          "Skipping external settings edits in non-interactive mode (re-run with --yes to apply).\n",
-        );
+        nonInteractiveBlocked = true;
       }
     }
 
@@ -433,6 +436,15 @@ export async function runCli(
         `~${snap?.upsertResult.updated ?? 0} updated, ` +
         `${snap?.upsertResult.skipped ?? 0} unchanged.\n`,
     );
+    if (nonInteractiveBlocked) {
+      const applyCommand = parsed.hook
+        ? "npx agentyear keep --yes --hook"
+        : "npx agentyear keep --yes";
+      stderr(
+        `agentyear: Not applied because confirmation requires an interactive terminal. Re-run with \`${applyCommand}\` to apply.\n`,
+      );
+      return EXIT_CONFIRMATION_REQUIRED;
+    }
     return 0;
   }
 

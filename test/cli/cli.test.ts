@@ -469,6 +469,7 @@ describe("agentyear CLI E2E", () => {
 
     const makeIo = (overrides?: {
       readonly isTTY?: boolean;
+      readonly isStdinTTY?: boolean;
       readonly confirm?: (prompt: string) => Promise<boolean>;
     }) => {
       let stdoutBuf = "";
@@ -491,6 +492,7 @@ describe("agentyear CLI E2E", () => {
             stderrBuf += t;
           },
           isTTY: overrides?.isTTY ?? false,
+          isStdinTTY: overrides?.isStdinTTY,
           confirm: overrides?.confirm,
           now: new Date("2026-12-06T20:00:00.000Z"),
           hostTimeZone: "UTC",
@@ -526,6 +528,15 @@ describe("agentyear CLI E2E", () => {
     const dryRun = fixture.makeIo();
     expect(await runCli(["keep", "--dry-run"], dryRun.io)).toBe(0);
     expect(dryRun.getStderr()).toBe("");
+    expect(await fixture.readClaudeSettings()).toEqual({
+      cleanupPeriodDays: 30,
+      theme: "dark",
+    });
+
+    const redirectedStdin = fixture.makeIo({ isTTY: true, isStdinTTY: false });
+    expect(await runCli(["keep"], redirectedStdin.io)).toBe(2);
+    expect(redirectedStdin.getStderr()).toContain("Not applied");
+    expect(redirectedStdin.getStderr()).toContain("npx agentyear keep --yes");
     expect(await fixture.readClaudeSettings()).toEqual({
       cleanupPeriodDays: 30,
       theme: "dark",

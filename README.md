@@ -41,13 +41,15 @@ You also get a persona for your year, picked from how you actually worked: Multi
 
 ## Keep next year's history
 
-Claude Code deletes transcripts after 30 days by default, so a December recap only sees your last month. Run this once:
+Claude Code deletes transcripts after 30 days by default, so a December recap only sees your last month. Run this once in a terminal:
 
 ```bash
 npx agentyear keep
 ```
 
-It shows you a diff, then raises the retention settings (`cleanupPeriodDays` in Claude Code, `usageHistoryRetentionDays` in T3 Code) and snapshots your sessions into a local ledger in `~/.agentyear`. Add `--hook` to snapshot automatically when a Claude Code session ends. `npx agentyear keep --uninstall` reverts the settings and keeps the ledger.
+It shows the planned diff, asks for confirmation, raises the retention settings (`cleanupPeriodDays` in Claude Code, `usageHistoryRetentionDays` in T3 Code), and snapshots your sessions into a local ledger in `~/.agentyear`. Pass `--yes` to apply without prompting. Without an interactive terminal, `keep` leaves external settings unchanged and exits with code 2 unless you pass `--yes`.
+
+Using an AI agent? Ask it to run `npx agentyear keep --dry-run`, show you the diff, and then run `npx agentyear keep --yes`. Add `--hook` to snapshot automatically when a Claude Code session ends. `npx agentyear keep --uninstall` reverts the settings and keeps the ledger.
 
 ## Private by design
 
@@ -76,8 +78,9 @@ npx agentyear --json            # the full report as JSON
 npx agentyear --no-open         # terminal summary only
 
 npx agentyear keep --dry-run    # show planned retention changes, touch nothing
-npx agentyear keep              # raise retention and snapshot the ledger
-npx agentyear keep --hook       # also install a reversible Claude Code SessionEnd hook
+npx agentyear keep              # prompt, raise retention, and snapshot the ledger (requires a TTY)
+npx agentyear keep --yes        # apply planned retention changes without prompting
+npx agentyear keep --hook       # also install a reversible Claude Code SessionEnd hook (add --yes without a TTY)
 npx agentyear keep --uninstall  # revert settings and remove the hook, keep the ledger
 
 npx agentyear snapshot --quiet  # incremental ledger snapshot (what the hook runs)
