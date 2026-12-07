@@ -130,6 +130,7 @@ function isNormalizedSessionRecord(
   const workspaceHash = value["workspaceHash"];
   const startedAtUtc = value["startedAtUtc"];
   const endedAtUtc = value["endedAtUtc"];
+  const activeDurationMs = value["activeDurationMs"];
   const localDay = value["localDay"];
   const primaryModel = value["primaryModel"];
   const models = value["models"];
@@ -153,6 +154,8 @@ function isNormalizedSessionRecord(
     (workspaceHash !== null && typeof workspaceHash !== "string") ||
     typeof startedAtUtc !== "string" ||
     typeof endedAtUtc !== "string" ||
+    (activeDurationMs !== undefined &&
+      !isFiniteNonNegativeNumber(activeDurationMs)) ||
     typeof localDay !== "string" ||
     localDay.length === 0 ||
     typeof primaryModel !== "string" ||
@@ -217,6 +220,9 @@ function sanitizeRecordForLedger(
     workspaceHash: record.workspaceHash,
     startedAtUtc: record.startedAtUtc,
     endedAtUtc: record.endedAtUtc,
+    ...(record.activeDurationMs === undefined
+      ? {}
+      : { activeDurationMs: record.activeDurationMs }),
     localDay: record.localDay,
     primaryModel: record.primaryModel,
     models,

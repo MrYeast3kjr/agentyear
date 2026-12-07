@@ -86,7 +86,14 @@ export function shouldReplaceSession(
     );
   }
 
-  return candidate.record.behavior !== null && existing.record.behavior === null;
+  if ((candidate.record.behavior === null) !== (existing.record.behavior === null)) {
+    return candidate.record.behavior !== null;
+  }
+
+  return (
+    candidate.record.activeDurationMs !== undefined &&
+    existing.record.activeDurationMs === undefined
+  );
 }
 
 /**
@@ -94,7 +101,7 @@ export function shouldReplaceSession(
  * replaces an archived record only when the candidate has equal or higher
  * effective precedence, does not regress `endedAtUtc`, `totals.outputTokens`,
  * or `behavior`, and strictly improves at least one of end time, output tokens,
- * behavioral richness, or source fidelity.
+ * behavioral richness, active-time coverage, or source fidelity.
  */
 export function shouldUpsertLedgerSession(
   existing: TaggedSessionRecord,
@@ -135,6 +142,13 @@ export function shouldUpsertLedgerSession(
   }
 
   if (candidate.record.behavior !== null && existing.record.behavior === null) {
+    return true;
+  }
+
+  if (
+    candidate.record.activeDurationMs !== undefined &&
+    existing.record.activeDurationMs === undefined
+  ) {
     return true;
   }
 

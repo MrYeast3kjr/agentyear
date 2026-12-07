@@ -26,6 +26,7 @@ interface SessionAccumulator {
   sessionTimestampMs: number | null;
   startedAtMs: number | null;
   endedAtMs: number | null;
+  readonly activityTimestampsMs: number[];
   readonly models: Record<string, NormalizedTokens>;
   readonly toolCalls: Record<string, number>;
   messageCount: number;
@@ -105,6 +106,7 @@ function getOrCreateAccumulator(
       sessionTimestampMs: null,
       startedAtMs: null,
       endedAtMs: null,
+      activityTimestampsMs: [],
       models: {},
       toolCalls: {},
       messageCount: 0,
@@ -120,6 +122,7 @@ function recordTimestamp(acc: SessionAccumulator, tsMs: number | null): void {
   if (tsMs === null) {
     return;
   }
+  acc.activityTimestampsMs.push(tsMs);
   if (acc.startedAtMs === null || tsMs < acc.startedAtMs) {
     acc.startedAtMs = tsMs;
   }
@@ -741,6 +744,7 @@ export const opencodeAdapter: ProviderAdapter = {
         rawWorkspacePath: acc.rawWorkspacePath,
         startedAtMs,
         endedAtMs,
+        activityTimestampsMs: acc.activityTimestampsMs,
         models: acc.models,
         tokenDefinitionApplied: "anthropic-split",
         behavior: {

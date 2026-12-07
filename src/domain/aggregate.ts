@@ -396,31 +396,6 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         hasBehaviorHour = true;
       }
 
-      const durationMs = session.behavior.durationMs;
-      if (durationMs !== null && Number.isFinite(durationMs) && durationMs > 0) {
-        const candidate: LongestSessionSummary = {
-          sessionId: session.sessionId,
-          provider: session.provider,
-          primaryModel: session.primaryModel,
-          localDay: session.localDay,
-          durationMs,
-          outputTokens: session.totals.outputTokens,
-        };
-
-        if (
-          longestSession === null ||
-          candidate.durationMs > longestSession.durationMs ||
-          (candidate.durationMs === longestSession.durationMs &&
-            (candidate.outputTokens > longestSession.outputTokens ||
-              (candidate.outputTokens === longestSession.outputTokens &&
-                (candidate.sessionId < longestSession.sessionId ||
-                  (candidate.sessionId === longestSession.sessionId &&
-                    candidate.provider < longestSession.provider)))))
-        ) {
-          longestSession = candidate;
-        }
-      }
-
       for (const [toolName, calls] of Object.entries(
         session.behavior.toolCalls,
       )) {
@@ -428,6 +403,31 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
           const name = CANONICAL_TOOL_NAMES.get(toolName.toLowerCase()) ?? toolName;
           toolTotals.set(name, (toolTotals.get(name) ?? 0) + calls);
         }
+      }
+    }
+
+    const durationMs = session.activeDurationMs;
+    if (durationMs !== undefined && durationMs > 0 && Number.isFinite(durationMs)) {
+      const candidate: LongestSessionSummary = {
+        sessionId: session.sessionId,
+        provider: session.provider,
+        primaryModel: session.primaryModel,
+        localDay: session.localDay,
+        durationMs,
+        outputTokens: session.totals.outputTokens,
+      };
+
+      if (
+        longestSession === null ||
+        candidate.durationMs > longestSession.durationMs ||
+        (candidate.durationMs === longestSession.durationMs &&
+          (candidate.outputTokens > longestSession.outputTokens ||
+            (candidate.outputTokens === longestSession.outputTokens &&
+              (candidate.sessionId < longestSession.sessionId ||
+                (candidate.sessionId === longestSession.sessionId &&
+                  candidate.provider < longestSession.provider)))))
+      ) {
+        longestSession = candidate;
       }
     }
 

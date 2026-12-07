@@ -65,6 +65,7 @@ describe("antigravityAdapter", () => {
     expect(session.costUsd).toBeCloseTo(0.07096, 6);
     expect(session.cacheSavingsUsd).toBeCloseTo(0.09504, 6);
 
+    expect(session.activeDurationMs).toBe(600_000);
     expect(session.behavior).toEqual({
       toolCalls: {
         read_file: 2,

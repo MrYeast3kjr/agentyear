@@ -157,9 +157,12 @@ export function renderTerminalSummary(
       report.costUsd === null
         ? `No USD estimate for ${sessions}.`
         : `USD estimate excludes ${sessions}.`;
+    const modelNames = report.topUnpricedModels.map((model) =>
+      model === "unknown" ? "unknown model" : model,
+    );
     const models =
-      report.topUnpricedModels.length > 0
-        ? ` Top models in those sessions: ${report.topUnpricedModels.join(", ")}`
+      modelNames.length > 0
+        ? ` Top models in those sessions: ${modelNames.join(", ")}`
         : "";
     lines.push(style.dim(explanation + models));
   }

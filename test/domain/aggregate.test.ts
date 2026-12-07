@@ -36,6 +36,7 @@ interface SessionOverrides {
   readonly totals?: NormalizedTokens;
   readonly costUsd?: number | null;
   readonly cacheSavingsUsd?: number | null;
+  readonly activeDurationMs?: number;
   readonly behavior?: BehavioralSignals | null;
 }
 
@@ -63,6 +64,9 @@ function makeSession(overrides: SessionOverrides = {}): NormalizedSessionRecord 
     workspaceHash: "abc123",
     startedAtUtc: `${localDay}T12:00:00.000Z`,
     endedAtUtc: `${localDay}T12:30:00.000Z`,
+    ...(overrides.activeDurationMs === undefined
+      ? {}
+      : { activeDurationMs: overrides.activeDurationMs }),
     localDay,
     primaryModel,
     models: overrides.models ?? { [primaryModel]: totals },
@@ -729,6 +733,7 @@ describe("aggregateRecap", () => {
           sessionId: "s-b",
           localDay: "2026-03-01",
           totals: makeTokens({ outputTokens: 500 }),
+          activeDurationMs: 60_000,
           behavior: {
             toolCalls: { Bash: 5, Read: 4, Edit: 2, Grep: 4 },
             durationMs: 60_000,
@@ -740,6 +745,7 @@ describe("aggregateRecap", () => {
           sessionId: "s-a",
           localDay: "2026-03-02",
           totals: makeTokens({ outputTokens: 500 }),
+          activeDurationMs: 60_000,
           behavior: {
             toolCalls: { Read: 1, Write: 5, ZeroTool: 0 },
             durationMs: 60_000,
@@ -751,6 +757,7 @@ describe("aggregateRecap", () => {
           sessionId: "s-zero-dur",
           localDay: "2026-03-03",
           totals: makeTokens({ outputTokens: 9_999 }),
+          activeDurationMs: 0,
           behavior: {
             toolCalls: { Glob: 1 },
             durationMs: 0,

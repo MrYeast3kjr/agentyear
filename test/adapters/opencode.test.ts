@@ -382,6 +382,7 @@ describe("opencodeAdapter", () => {
       outputTokens: 650, // 400 output + 250 reasoning
       reasoningTokens: 250,
     });
+    expect(v1.activeDurationMs).toBe(12 * 60_000);
     expect(v1.behavior).toEqual({
       toolCalls: { grep: 2, edit: 1 },
       durationMs: 12 * 60 * 1000,
@@ -444,6 +445,7 @@ describe("opencodeAdapter", () => {
       outputTokens: 200,
       reasoningTokens: 50,
     });
+    expect(legacy.activeDurationMs).toBe(8 * 60_000);
     expect(legacy.behavior).toMatchObject({
       toolCalls: { glob: 1 },
       durationMs: 8 * 60 * 1000,

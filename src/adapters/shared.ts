@@ -81,6 +81,7 @@ export interface SessionBuildInput {
   readonly rawWorkspacePath: string | null | undefined;
   readonly startedAtMs: number;
   readonly endedAtMs: number;
+  readonly activityTimestampsMs: readonly number[];
   readonly models: Readonly<Record<string, NormalizedTokens>>;
   readonly tokenDefinitionApplied: TokenDefinition;
   readonly behavior:
@@ -90,6 +91,29 @@ export interface SessionBuildInput {
         readonly hourCounts: Readonly<Record<number, number>>;
       }
     | null;
+}
+
+const SESSION_IDLE_CUTOFF_MS = 30 * 60_000;
+
+export function computeActiveDurationMs(
+  timestampsMs: readonly number[],
+): number | undefined {
+  if (timestampsMs.length < 2) {
+    return undefined;
+  }
+
+  let durationMs = 0;
+  let previous: number | undefined;
+  for (const timestamp of timestampsMs.toSorted((a, b) => a - b)) {
+    if (previous !== undefined) {
+      const gap = timestamp - previous;
+      if (gap <= SESSION_IDLE_CUTOFF_MS) {
+        durationMs += gap;
+      }
+    }
+    previous = timestamp;
+  }
+  return durationMs;
 }
 
 function pickPrimaryModel(
@@ -175,6 +199,7 @@ export function buildSessionRecord(
 
   const startedAtUtc = new Date(startMs).toISOString();
   const endedAtUtc = new Date(endMs).toISOString();
+  const activeDurationMs = computeActiveDurationMs(input.activityTimestampsMs);
   const localDay = formatLocalDay(startedAtUtc, input.hostTimeZone);
   const primaryModel = pickPrimaryModel(nonEmptyModels);
   const priced = priceSessionModels(nonEmptyModels);
@@ -204,6 +229,7 @@ export function buildSessionRecord(
     workspaceHash: hashWorkspacePath(input.rawWorkspacePath),
     startedAtUtc,
     endedAtUtc,
+    ...(activeDurationMs === undefined ? {} : { activeDurationMs }),
     localDay,
     primaryModel,
     models: nonEmptyModels,

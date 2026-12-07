@@ -233,6 +233,7 @@ export const codexAdapter: ProviderAdapter = {
       let activeModel = "unknown";
       let startedAtMs = Number.POSITIVE_INFINITY;
       let endedAtMs = Number.NEGATIVE_INFINITY;
+      const activityTimestampsMs: number[] = [];
       let messageCount = 0;
       const hourCounts: Record<number, number> = {};
       const toolCalls: Record<string, number> = {};
@@ -281,6 +282,14 @@ export const codexAdapter: ProviderAdapter = {
         }
         const entryTimestampMs = parseTimestampMs(parsed.timestamp);
         touchTimestamp(entryTimestampMs);
+        if (
+          entryTimestampMs !== null &&
+          (entryType === "turn_context" ||
+            entryType === "event_msg" ||
+            entryType === "response_item")
+        ) {
+          activityTimestampsMs.push(entryTimestampMs);
+        }
 
         switch (entryType) {
           case "session_meta": {
@@ -442,6 +451,7 @@ export const codexAdapter: ProviderAdapter = {
         rawWorkspacePath,
         startedAtMs,
         endedAtMs,
+        activityTimestampsMs,
         models,
         tokenDefinitionApplied: "openai-inclusive",
         behavior: {
