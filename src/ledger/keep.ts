@@ -467,7 +467,7 @@ export async function runSnapshot(
     const origin: RecordOrigin =
       adapter.id === "t3-cache" ? "t3-cache" : "native";
 
-    for (const record of result.sessions) {
+    for (const record of result.sessionRuns ?? result.sessions) {
       if (yearPrefix !== undefined && !record.localDay.startsWith(yearPrefix)) {
         continue;
       }

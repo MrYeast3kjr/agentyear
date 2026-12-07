@@ -1,5 +1,6 @@
 import { formatLocalDay, getLocalHour, parseUtcDayMs } from "./normalize.js";
 import { derivePersonas } from "./persona.js";
+import { groupSessionRuns } from "./sessionRuns.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "./tokens.js";
 import type {
   LongestSessionSummary,
@@ -250,10 +251,11 @@ function resolvePartial(
 
 export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   const generatedAtUtc = options.generatedAtUtc ?? new Date().toISOString();
-  const yearSessions = options.sessions.filter((session) => {
+  const yearRuns = options.sessions.filter((session) => {
     const utcMs = parseUtcDayMs(session.localDay);
     return utcMs !== null && new Date(utcMs).getUTCFullYear() === options.year;
   });
+  const yearSessions = groupSessionRuns(yearRuns);
 
   let totals: NormalizedTokens = EMPTY_TOKENS;
   let costSum = 0;

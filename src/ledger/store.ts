@@ -18,6 +18,7 @@ import {
   shouldUpsertLedgerSession,
   type TaggedSessionRecord,
 } from "../domain/dedupe.js";
+import { isSessionAncestorId, withMoreAncestry } from "../domain/sessionRuns.js";
 import {
   PROVIDER_IDS,
   type BehavioralSignals,
@@ -25,6 +26,7 @@ import {
   type NormalizedTokens,
   type ProviderId,
   type RecordOrigin,
+  type SessionRun,
   type SourceId,
   type TokenDefinition,
 } from "../domain/types.js";
@@ -112,6 +114,18 @@ function isTokenDefinition(value: unknown): value is TokenDefinition {
   return value === "anthropic-split" || value === "openai-inclusive";
 }
 
+function isSessionRun(value: unknown): value is SessionRun {
+  if (!isRecord(value) || !Array.isArray(value.ancestorIds) || !value.ancestorIds.every(isSessionAncestorId)) {
+    return false;
+  }
+  const activity = value.activitySpans;
+  return activity === undefined || (Array.isArray(activity) && activity.every((span: unknown) =>
+    Array.isArray(span) && span.length === 2 &&
+    typeof span[0] === "number" && Number.isFinite(span[0]) &&
+    typeof span[1] === "number" && Number.isFinite(span[1]) && span[0] <= span[1],
+  ));
+}
+
 function isNormalizedSessionRecord(
   value: unknown,
 ): value is NormalizedSessionRecord {
@@ -151,6 +165,7 @@ function isNormalizedSessionRecord(
     !SOURCE_ID_SET.has(source) ||
     typeof sessionId !== "string" ||
     sessionId.length === 0 ||
+    (value.run !== undefined && !isSessionRun(value.run)) ||
     (workspaceHash !== null && typeof workspaceHash !== "string") ||
     typeof startedAtUtc !== "string" ||
     typeof endedAtUtc !== "string" ||
@@ -217,6 +232,14 @@ function sanitizeRecordForLedger(
     provider: record.provider as ProviderId,
     source: record.source as SourceId,
     sessionId: record.sessionId,
+    ...(record.run === undefined ? {} : {
+      run: {
+        ancestorIds: record.run.ancestorIds.filter(isSessionAncestorId),
+        ...(record.run.activitySpans === undefined ? {} : {
+          activitySpans: record.run.activitySpans.map(([start, end]) => [start, end]),
+        }),
+      },
+    }),
     workspaceHash: record.workspaceHash,
     startedAtUtc: record.startedAtUtc,
     endedAtUtc: record.endedAtUtc,
@@ -560,18 +583,15 @@ export async function readLedgerSessions(
   return mergeSessionRecords([{ origin: "ledger", sessions: collected }]);
 }
 
-/**
- * An update that leaves token usage unchanged (a later endedAtUtc, newly
- * captured behavior) must not silently reprice an archived session.
- */
+function sameUsage(a: NormalizedSessionRecord, b: NormalizedSessionRecord): boolean {
+  return isDeepStrictEqual(a.totals, b.totals) && isDeepStrictEqual(a.models, b.models);
+}
+
 function preserveHistoricalPricing(
   existing: NormalizedSessionRecord,
   next: NormalizedSessionRecord,
 ): NormalizedSessionRecord {
-  if (
-    !isDeepStrictEqual(existing.totals, next.totals) ||
-    !isDeepStrictEqual(existing.models, next.models)
-  ) {
+  if (!sameUsage(existing, next)) {
     return next;
   }
   return {
@@ -674,11 +694,19 @@ export async function upsertLedgerSessions(
           origin: item.origin,
           record: sanitizedRecord,
         };
-        if (shouldUpsertLedgerSession(existing, candidate)) {
-          recordMap.set(key, {
-            origin: "ledger",
-            record: preserveHistoricalPricing(existing.record, sanitizedRecord),
-          });
+        let updatedRecord = shouldUpsertLedgerSession(existing, candidate)
+          ? withMoreAncestry(preserveHistoricalPricing(existing.record, sanitizedRecord), existing.record)
+          : withMoreAncestry(existing.record, sanitizedRecord);
+        const activitySpans = sanitizedRecord.run?.activitySpans;
+        if (activitySpans !== undefined && updatedRecord.run?.activitySpans === undefined &&
+            sameUsage(existing.record, sanitizedRecord)) {
+          updatedRecord = {
+            ...updatedRecord,
+            run: { ancestorIds: updatedRecord.run?.ancestorIds ?? [], activitySpans },
+          };
+        }
+        if (updatedRecord !== existing.record) {
+          recordMap.set(key, { origin: "ledger", record: updatedRecord });
           updated += 1;
           dirty = true;
         } else {

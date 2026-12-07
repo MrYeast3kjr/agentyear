@@ -118,6 +118,8 @@ When multiple sources contain records for the same provider (for example, raw Cl
 
 If a `sessionId` exists in a higher-precedence source, lower-precedence records for that same `(hostId, provider, sessionId)` are ignored rather than summed.
 
+Codex and OpenCode apply precedence to each provider-native run ID before grouping runs by their root ancestor for the recap. The recap selects each year's runs by their own start dates, then uses the root's date and hour when the root is present.
+
 ### v0.1 adapter sources and overrides
 
 | Adapter | Default locations | Env var overrides | Format |
@@ -148,6 +150,8 @@ Store all `agentyear` state under `~/.agentyear/` (overridable via `AGENTYEAR_HO
 ### Idempotent snapshot behavior
 
 Upserting into `<YYYY-MM>.jsonl` keys every record by `(hostId, provider, sessionId)`. Re-running a snapshot replaces an existing record only when the new scan has equal or higher precedence and newer `endedAtUtc` or higher `totals.outputTokens`. A partially pruned directory can never overwrite an already-archived complete session.
+
+New Codex and OpenCode rows carry optional ancestor IDs and compact activity spans in v1. Each run retains its own usage and pricing, so overlap dedupes before grouping and a legacy row with no observed ancestry remains standalone.
 
 ### Opt-in native retention and hooks
 

@@ -5,6 +5,7 @@ import {
   getLocalHour,
   hashWorkspacePath,
 } from "../domain/normalize.js";
+import { activitySpansFromTimestamps, findAncestorIds, pickPrimaryModel, sumActivitySpans } from "../domain/sessionRuns.js";
 import { EMPTY_TOKENS, sumTokens, totalTokenCount } from "../domain/tokens.js";
 import type {
   BehavioralSignals,
@@ -82,6 +83,7 @@ export interface SessionBuildInput {
   readonly startedAtMs: number;
   readonly endedAtMs: number;
   readonly activityTimestampsMs: readonly number[];
+  readonly trackRun?: boolean;
   readonly models: Readonly<Record<string, NormalizedTokens>>;
   readonly tokenDefinitionApplied: TokenDefinition;
   readonly behavior:
@@ -93,47 +95,24 @@ export interface SessionBuildInput {
     | null;
 }
 
-const SESSION_IDLE_CUTOFF_MS = 30 * 60_000;
-
 export function computeActiveDurationMs(
   timestampsMs: readonly number[],
 ): number | undefined {
-  if (timestampsMs.length < 2) {
-    return undefined;
-  }
-
-  let durationMs = 0;
-  let previous: number | undefined;
-  for (const timestamp of timestampsMs.toSorted((a, b) => a - b)) {
-    if (previous !== undefined) {
-      const gap = timestamp - previous;
-      if (gap <= SESSION_IDLE_CUTOFF_MS) {
-        durationMs += gap;
-      }
-    }
-    previous = timestamp;
-  }
-  return durationMs;
+  return timestampsMs.length < 2 ? undefined : sumActivitySpans(activitySpansFromTimestamps(timestampsMs));
 }
 
-function pickPrimaryModel(
-  models: Readonly<Record<string, NormalizedTokens>>,
-): string {
-  let bestModel = "unknown";
-  let bestTokens = -1;
-
-  for (const [model, tokens] of Object.entries(models)) {
-    const count = totalTokenCount(tokens);
-    if (
-      count > bestTokens ||
-      (count === bestTokens && model < bestModel)
-    ) {
-      bestTokens = count;
-      bestModel = model;
-    }
-  }
-
-  return bestModel;
+export function withSessionAncestors(
+  records: readonly NormalizedSessionRecord[],
+  parents: ReadonlyMap<string, string>,
+): NormalizedSessionRecord[] {
+  const rootIdsWithUsage = new Set<string>();
+  const runs = records.map((record) => {
+    const ancestorIds = findAncestorIds(record.sessionId, parents);
+    const rootId = ancestorIds.at(-1) ?? record.sessionId;
+    if (totalTokenCount(record.totals) > 0) rootIdsWithUsage.add(rootId);
+    return { rootId, run: { ...record, run: { ...record.run, ancestorIds } } };
+  });
+  return runs.filter(({ rootId }) => rootIdsWithUsage.has(rootId)).map(({ run }) => run);
 }
 
 function pickPeakLocalHour(
@@ -193,13 +172,14 @@ export function buildSessionRecord(
     totals = sumTokens(totals, tokens);
   }
 
-  if (totalTokenCount(totals) === 0) {
+  if (!input.trackRun && totalTokenCount(totals) === 0) {
     return null;
   }
 
   const startedAtUtc = new Date(startMs).toISOString();
   const endedAtUtc = new Date(endMs).toISOString();
-  const activeDurationMs = computeActiveDurationMs(input.activityTimestampsMs);
+  const activitySpans = activitySpansFromTimestamps(input.activityTimestampsMs);
+  const activeDurationMs = input.activityTimestampsMs.length < 2 ? undefined : sumActivitySpans(activitySpans);
   const localDay = formatLocalDay(startedAtUtc, input.hostTimeZone);
   const primaryModel = pickPrimaryModel(nonEmptyModels);
   const priced = priceSessionModels(nonEmptyModels);
@@ -226,6 +206,7 @@ export function buildSessionRecord(
     provider: input.provider,
     source: input.source,
     sessionId: input.sessionId.trim(),
+    ...(input.trackRun ? { run: { ancestorIds: [], activitySpans } } : {}),
     workspaceHash: hashWorkspacePath(input.rawWorkspacePath),
     startedAtUtc,
     endedAtUtc,

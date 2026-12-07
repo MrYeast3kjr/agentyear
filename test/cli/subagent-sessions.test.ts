@@ -53,6 +53,7 @@ async function codexRun(input: {
   readonly times: readonly [string, string, ...string[]];
   readonly output: number;
   readonly model: string;
+  readonly messageAtStart?: boolean;
 }) {
   const [start, firstActivity, ...moreActivity] = input.times;
   await writeFile(path.join(input.dir, `${input.id}.jsonl`), [
@@ -60,11 +61,12 @@ async function codexRun(input: {
       id: input.id, cwd: "/private/synthetic-repo", model: input.model,
       source: input.source, parent_thread_id: input.parentId,
     }),
+    ...(input.messageAtStart ? [line(start, "event_msg", { type: "agent_message" })] : []),
     line(firstActivity, "response_item", { type: "function_call", name: "read_file" }),
     line(firstActivity, "event_msg", { type: "token_count", info: {
       last_token_usage: { input_tokens: 10, output_tokens: input.output },
     } }),
-    ...moreActivity.map((time) => line(time, "event_msg", { type: "agent_message" })),
+    ...moreActivity.map((time) => line(time, "response_item", { type: "reasoning" })),
   ].join("\n"));
 }
 
@@ -78,6 +80,15 @@ it("dedupes old Codex ledger rows before grouping nested subagents and snapshots
     dir: ctx.rolloutDir, id: guardian, model, output: 20,
     times: ["2026-06-12T01:04:00Z", "2026-06-12T01:04:00Z", "2026-06-12T01:55:00Z"],
   } as const;
+  const rootRun = {
+    dir: ctx.rolloutDir, id: root, model, output: 100, source: "vscode", messageAtStart: true,
+    times: ["2026-06-11T23:59:00Z", "2026-06-12T01:00:00Z", "2026-06-12T01:09:00Z"],
+  } as const;
+  const spawnRun = {
+    dir: ctx.rolloutDir, id: spawn, model: "gpt-5-mini", output: 30,
+    source: { subagent: { thread_spawn: { parent_thread_id: guardian } } },
+    times: ["2026-06-12T01:07:00Z", "2026-06-12T01:07:00Z", "2026-06-12T01:11:00Z"],
+  } as const;
 
   await codexRun({ ...guardianRun, source: "vscode" });
   await ctx.run(["snapshot", "--quiet"]);
@@ -90,40 +101,42 @@ it("dedupes old Codex ledger rows before grouping nested subagents and snapshots
   await writeFile(ledger, JSON.stringify(legacy) + "\n");
 
   await codexRun({ ...guardianRun, parentId: root, source: { subagent: { other: "guardian" } } });
-  await codexRun({
-    dir: ctx.rolloutDir, id: root, model, output: 100, source: "vscode",
-    times: ["2026-06-11T23:59:00Z", "2026-06-12T01:00:00Z", "2026-06-12T01:09:00Z"],
-  });
-  await codexRun({
-    dir: ctx.rolloutDir, id: spawn, model: "gpt-5-mini", output: 30,
-    source: { subagent: { thread_spawn: { parent_thread_id: guardian } } },
-    times: ["2026-06-12T01:07:00Z", "2026-06-12T01:07:00Z", "2026-06-12T01:11:00Z"],
-  });
+  await codexRun(rootRun);
+  await codexRun(spawnRun);
 
   const grouped = {
     sessionCount: 1,
     totals: { outputTokens: 150 },
     longestSession: { sessionId: root, durationMs: 11 * 60_000, localDay: "2026-06-11" },
-    coverage: [{ provider: "codex", sessionCount: 1, earliestDay: "2026-06-11", latestDay: "2026-06-11" }],
+    peakLocalHour: 23,
     topTools: [{ name: "read", calls: 3 }],
   };
   const live = await ctx.recap();
   expect(live).toMatchObject(grouped);
+  expect(live.providers[0]?.coverage).toMatchObject({
+    provider: "codex", sessionCount: 1, earliestDay: "2026-06-11", latestDay: "2026-06-11",
+  });
   expect(live.models.map(({ model, tokens }) => [model, tokens.outputTokens])).toEqual([
     [model, 120], ["gpt-5-mini", 30],
   ]);
 
+  await rm(path.join(ctx.rolloutDir, `${root}.jsonl`));
+  expect(await ctx.recap()).toMatchObject({
+    sessionCount: 1, totals: { outputTokens: 50 }, longestSession: { sessionId: root, durationMs: 7 * 60_000 },
+  });
+  await codexRun(rootRun);
   await rm(path.join(ctx.rolloutDir, `${guardian}.jsonl`));
   await rm(path.join(ctx.rolloutDir, `${spawn}.jsonl`));
   expect(await ctx.recap()).toMatchObject({ sessionCount: 2, totals: { outputTokens: 120 } });
   await codexRun({ ...guardianRun, parentId: root, source: { subagent: { other: "guardian" } } });
+  await codexRun(spawnRun);
   await ctx.run(["snapshot", "--quiet"]);
   await rm(path.join(ctx.rolloutDir, `${root}.jsonl`));
   await rm(path.join(ctx.rolloutDir, `${guardian}.jsonl`));
+  expect(await ctx.recap()).toMatchObject(grouped);
+  await rm(path.join(ctx.rolloutDir, `${spawn}.jsonl`));
   const archived = await ctx.recap();
-  expect(archived).toMatchObject({
-    sessionCount: 1, totals: { outputTokens: 120 }, longestSession: { sessionId: root },
-  });
+  expect(archived).toMatchObject(grouped);
   expect(archived.costUsd).toBeGreaterThan(12.5);
   const rows = (await readFile(ledger, "utf8")).trim().split("\n").map((row) => JSON.parse(row));
   expect(rows.find((row) => row.sessionId === guardian)).toMatchObject({
@@ -172,10 +185,13 @@ it("groups OpenCode SQLite children and legacy JSON children with a missing or o
       time: { created: timestamp, completed: timestamp + 120_000 }, tokens: { output: 10 },
     }));
   }
-  expect(await ctx.recap()).toMatchObject({
+  const report = await ctx.recap();
+  expect(report).toMatchObject({
     sessionCount: 2,
     totals: { outputTokens: 130 },
     longestSession: { sessionId: "missing-root", durationMs: 7 * 60_000 },
-    coverage: [{ provider: "opencode", sessionCount: 2, earliestDay: "2026-01-01", latestDay: "2026-08-01" }],
+  });
+  expect(report.providers[0]?.coverage).toMatchObject({
+    provider: "opencode", sessionCount: 2, earliestDay: "2026-01-01", latestDay: "2026-08-01",
   });
 });

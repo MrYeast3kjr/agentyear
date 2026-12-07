@@ -11,6 +11,7 @@ import { scanAllAdapters } from "./adapters/registry.js";
 import { startProgress } from "./terminal/progress.js";
 import { aggregateRecap } from "./domain/aggregate.js";
 import { hashWorkspacePath, parseUtcDayMs, resolveTargetYear } from "./domain/normalize.js";
+import { totalTokenCount } from "./domain/tokens.js";
 import {
   planKeepChanges,
   runKeep,
@@ -303,6 +304,9 @@ async function findAvailableYears(options: {
 
   const years = new Set<number>();
   for (const session of allScanned.sessions) {
+    if (session.run !== undefined && totalTokenCount(session.totals) === 0) {
+      continue;
+    }
     const utcMs = parseUtcDayMs(session.localDay);
     if (utcMs === null) {
       continue;

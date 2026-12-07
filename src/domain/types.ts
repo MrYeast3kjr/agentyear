@@ -46,6 +46,15 @@ export interface BehavioralSignals {
   readonly peakLocalHour: number;
 }
 
+export type ActivitySpan = readonly [startMs: number, endMs: number];
+
+export interface SessionRun {
+  /** Provider-native IDs ordered from closest parent to furthest known ancestor. */
+  readonly ancestorIds: readonly string[];
+  /** Connected activity under the idle-gap rule, including isolated timestamps. */
+  readonly activitySpans?: readonly ActivitySpan[];
+}
+
 /**
  * Primary unit of storage and deduplication.
  * Unique key: (hostId, provider, sessionId).
@@ -57,6 +66,8 @@ export interface NormalizedSessionRecord {
   readonly provider: ProviderId;
   readonly source: SourceId;
   readonly sessionId: string;
+  /** Optional v1 ledger extension for providers that record subagent runs. */
+  readonly run?: SessionRun;
   readonly workspaceHash: string | null;
   readonly startedAtUtc: string;
   readonly endedAtUtc: string;

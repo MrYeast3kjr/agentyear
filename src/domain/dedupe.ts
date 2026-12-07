@@ -1,3 +1,5 @@
+import { withMoreAncestry } from "./sessionRuns.js";
+import { totalTokenCount } from "./tokens.js";
 import type { NormalizedSessionRecord, RecordOrigin } from "./types.js";
 
 const ORIGIN_PRECEDENCE: Readonly<Record<RecordOrigin, number>> = {
@@ -58,6 +60,11 @@ export function shouldReplaceSession(
   existing: TaggedSessionRecord,
   candidate: TaggedSessionRecord,
 ): boolean {
+  if (existing.record.run !== undefined || candidate.record.run !== undefined) {
+    const existingHasUsage = totalTokenCount(existing.record.totals) > 0;
+    const candidateHasUsage = totalTokenCount(candidate.record.totals) > 0;
+    if (existingHasUsage !== candidateHasUsage) return candidateHasUsage;
+  }
   const existingPrecedence = effectivePrecedence(existing);
   const candidatePrecedence = effectivePrecedence(candidate);
 
@@ -121,6 +128,13 @@ export function shouldUpsertLedgerSession(
   const candidateEndValid = Number.isFinite(candidateEndMs);
   const existingOutput = existing.record.totals.outputTokens;
   const candidateOutput = candidate.record.totals.outputTokens;
+  if (
+    candidate.record.run !== undefined &&
+    totalTokenCount(candidate.record.totals) === 0 &&
+    totalTokenCount(existing.record.totals) > 0
+  ) {
+    return false;
+  }
 
   const addsActiveDuration =
     candidate.record.activeDurationMs !== undefined &&
@@ -181,8 +195,12 @@ export function mergeSessionRecords(
       const candidate: TaggedSessionRecord = { origin: batch.origin, record };
       const existing = merged.get(key);
 
-      if (existing === undefined || shouldReplaceSession(existing, candidate)) {
+      if (existing === undefined) {
         merged.set(key, candidate);
+      } else {
+        const [preferred, fallback] = shouldReplaceSession(existing, candidate)
+          ? [candidate, existing] : [existing, candidate];
+        merged.set(key, { ...preferred, record: withMoreAncestry(preferred.record, fallback.record) });
       }
     }
   }
