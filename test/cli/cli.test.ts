@@ -518,6 +518,32 @@ describe("agentyear CLI E2E", () => {
     expect(unknownFlagCtx.getStderr().length).toBeGreaterThan(0);
   });
 
+  it("keeps raw home paths out of fatal error messages", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "agentyear-fatal-"));
+    tempDirs.push(home);
+    await mkdir(path.join(home, ".claude"), { recursive: true });
+    await writeFile(
+      path.join(home, ".claude", "settings.json"),
+      '{\n  // comment\n  "a": 1\n}\n',
+    );
+    let stderr = "";
+
+    const exitCode = await runCli(["keep", "--dry-run"], {
+      env: { AGENTYEAR_HOME: path.join(home, "agentyear") },
+      homeDir: home,
+      stdout: () => {},
+      stderr: (text: string) => {
+        stderr += text;
+      },
+      isTTY: false,
+    });
+
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("agentyear: Invalid JSON in settings file");
+    expect(stderr).not.toContain(home);
+    expect(stderr).not.toContain(home.replaceAll("\\", "/"));
+  });
+
   it.skipIf(!existsSync(BUILT_CLI))(
     "prints the package.json version from the built CLI binary for --version",
     async () => {
