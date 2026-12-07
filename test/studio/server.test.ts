@@ -8,11 +8,15 @@ import type { RecapReport } from "../../src/domain/types.js";
 import {
   openBrowser,
   startStudioServer,
+  type DetachedStudioHandle,
+  type DetachedStudioOptions,
   type StudioServerHandle,
 } from "../../src/studio/server.js";
 
 const handles: StudioServerHandle[] = [];
 const builtTemplate = new URL("../../dist/studio/template.html", import.meta.url);
+const builtDetached = new URL("../../dist/studio/detached.js", import.meta.url);
+const builtServer = new URL("../../dist/studio/server.js", import.meta.url);
 
 afterEach(async () => {
   await Promise.all(handles.splice(0).map((handle) => handle.close()));
@@ -267,6 +271,53 @@ describe("studio loopback server E2E", () => {
 
     await expect(fetch(`${handle.url}/api/recap.json`)).rejects.toThrow();
   });
+
+  it.skipIf(!existsSync(builtDetached) || !existsSync(builtServer))(
+    "serves in a detached background process and exits after idleTimeoutMs expires",
+    async () => {
+      const distServer = (await import(builtServer.href)) as {
+        startDetachedStudioServer: (
+          options: DetachedStudioOptions,
+        ) => Promise<DetachedStudioHandle>;
+      };
+      const report = createSampleReport();
+      const handle = await distServer.startDetachedStudioServer({
+        report,
+        idleTimeoutMs: 400,
+        templateHtml: "<!doctype html><title>detached-idle-test</title>",
+      });
+
+      try {
+        expect(handle.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+        expect(handle.pid).toBeGreaterThan(0);
+
+        const res = await fetch(`${handle.url}/api/recap.json`);
+        expect(res.status).toBe(200);
+        expect((await res.json()) as RecapReport).toEqual(report);
+
+        const deadline = Date.now() + 5_000;
+        let stopped = false;
+        while (Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          try {
+            process.kill(handle.pid, 0);
+          } catch {
+            stopped = true;
+            break;
+          }
+        }
+        expect(stopped).toBe(true);
+        await expect(fetch(`${handle.url}/api/recap.json`)).rejects.toThrow();
+      } finally {
+        try {
+          process.kill(handle.pid);
+        } catch {
+          // Process already exited after idle timeout.
+        }
+      }
+    },
+    10_000,
+  );
 
   it("refuses to launch non-loopback URLs in openBrowser", () => {
     expect(() => openBrowser("https://example.com")).toThrow(/127\.0\.0\.1/);
