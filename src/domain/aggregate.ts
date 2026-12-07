@@ -75,6 +75,18 @@ function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+// `share` is output share, so rankings must follow output tokens or the first
+// row (topModel, studio accent) can show a smaller percentage than the second.
+function compareByOutputShare(
+  a: { readonly tokens: NormalizedTokens; readonly totalTokens: number },
+  b: { readonly tokens: NormalizedTokens; readonly totalTokens: number },
+): number {
+  return (
+    b.tokens.outputTokens - a.tokens.outputTokens ||
+    b.totalTokens - a.totalTokens
+  );
+}
+
 function parseUtcDayMs(day: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!match) return null;
@@ -608,10 +620,9 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         sessionCount: acc.sessionCount,
       };
     })
-    .sort((a, b) =>
-      b.totalTokens !== a.totalTokens
-        ? b.totalTokens - a.totalTokens
-        : compareStrings(a.model, b.model),
+    .sort(
+      (a, b) =>
+        compareByOutputShare(a, b) || compareStrings(a.model, b.model),
     );
 
   const adapterCoverageByProvider = new Map<
@@ -659,10 +670,9 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         coverage: providerCoverage,
       };
     })
-    .sort((a, b) =>
-      b.totalTokens !== a.totalTokens
-        ? b.totalTokens - a.totalTokens
-        : compareStrings(a.provider, b.provider),
+    .sort(
+      (a, b) =>
+        compareByOutputShare(a, b) || compareStrings(a.provider, b.provider),
     );
 
   const coverage: ProviderCoverage[] = providers.map((p) => p.coverage);

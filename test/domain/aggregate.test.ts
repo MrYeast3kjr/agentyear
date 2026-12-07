@@ -635,46 +635,48 @@ describe("aggregateRecap", () => {
       sessionCount: 1,
     });
 
-    // Providers sorted by totalTokens desc: codex (7500) then claude (6500)
-    expect(report.providers.map((p) => p.provider)).toEqual([
-      "codex",
-      "claude",
+    // Total tokens favor codex (7500 vs 6500) but output favors claude (2000 vs
+    // 1500). Rankings follow output because `share` is output share.
+    expect(report.providers.map((p) => [p.provider, p.share])).toEqual([
+      ["claude", 2_000 / 3_500],
+      ["codex", 1_500 / 3_500],
     ]);
     expect(report.providers[0]).toMatchObject({
-      provider: "codex",
-      totalTokens: 7_500,
-      share: 1_500 / 3_500,
-      sessionCount: 2,
-      costUsd: 1.5,
-      cacheSavingsUsd: 0.3,
-    });
-    expect(report.providers[1]).toMatchObject({
       provider: "claude",
       totalTokens: 6_500,
-      share: 2_000 / 3_500,
       sessionCount: 1,
       costUsd: 4.5,
       cacheSavingsUsd: 1.2,
     });
+    expect(report.providers[1]).toMatchObject({
+      provider: "codex",
+      totalTokens: 7_500,
+      sessionCount: 2,
+      costUsd: 1.5,
+      cacheSavingsUsd: 0.3,
+    });
 
-    // Models sorted by totalTokens desc: gpt-5-codex (6000), claude-sonnet-4-5 (5000), shared-model (3000)
-    // shared-model tied at 1500 each between claude and codex -> alphabetical tie-break picks "claude"
-    expect(report.topModel?.model).toBe("gpt-5-codex");
+    // gpt-5-codex has the most total tokens (6000) but claude-sonnet-4-5 has the
+    // most output (1500), so it is the top model. gpt-5-codex and shared-model
+    // tie on output (1000) and break on total tokens (6000 vs 3000).
+    // shared-model is tied at 1500 tokens between claude and codex, so the
+    // alphabetical tie-break picks "claude" as its primary provider.
+    expect(report.topModel?.model).toBe("claude-sonnet-4-5");
     expect(report.models).toEqual([
-      {
-        model: "gpt-5-codex",
-        primaryProvider: "codex",
-        tokens: codexModelB,
-        totalTokens: 6_000,
-        share: 1_000 / 3_500,
-        sessionCount: 1,
-      },
       {
         model: "claude-sonnet-4-5",
         primaryProvider: "claude",
         tokens: claudeModelA,
         totalTokens: 5_000,
         share: 1_500 / 3_500,
+        sessionCount: 1,
+      },
+      {
+        model: "gpt-5-codex",
+        primaryProvider: "codex",
+        tokens: codexModelB,
+        totalTokens: 6_000,
+        share: 1_000 / 3_500,
         sessionCount: 1,
       },
       {

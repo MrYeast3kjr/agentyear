@@ -116,10 +116,19 @@ describe("agentyear CLI E2E", () => {
     expect(output).toMatch(/Top tools:\s+shell \(5\), edit \(3\), read \(3\)/);
     expect(output).toContain("Top model: gemini-4-neon-high (39.0%)");
     expect(output).toContain("Coverage (share of output tokens)");
-    expect(output).toMatch(/^  antigravity\s+39\.0%/m);
-    expect(output).toMatch(/^  codex\s+27\.0%/m);
-    expect(output).toMatch(/^  claude\s+15\.9%/m);
-    expect(output).toMatch(/^  opencode\s+18\.0%/m);
+    const coverageRows = output
+      .split("Coverage (share of output tokens)")[1]!
+      .split("\n")
+      .flatMap((line) => {
+        const row = /^  (\S+)\s+(\d+\.\d)%/.exec(line);
+        return row ? [`${row[1]} ${row[2]}%`] : [];
+      });
+    expect(coverageRows).toEqual([
+      "antigravity 39.0%",
+      "codex 27.0%",
+      "opencode 18.0%",
+      "claude 15.9%",
+    ]);
     expect(output).toContain("npx agentyear keep");
     expect(output).not.toContain(ctx.fixturesRoot);
     expect(output).not.toContain("secret-repo");
