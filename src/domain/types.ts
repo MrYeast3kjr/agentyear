@@ -130,11 +130,12 @@ export type PersonaId = (typeof PERSONA_IDS)[number];
 /** The series one persona's evidence chart draws, discriminated by chart kind. */
 export type PersonaEvidence =
   | {
-      readonly kind: "agent-months";
-      /** Providers in output-share order; columns of `monthlyOutputTokens`. */
-      readonly providers: readonly ProviderId[];
-      /** Twelve rows (Jan..Dec) of output tokens per provider. */
-      readonly monthlyOutputTokens: readonly (readonly number[])[];
+      readonly kind: "multi-agent-days";
+      readonly year: number;
+      /** Distinct agents with a session per day. Index 0 = Jan 1. */
+      readonly dailyAgentCounts: readonly number[];
+      /** Days after this index have not happened yet. */
+      readonly lastDayIndex: number;
     }
   | {
       readonly kind: "hours";

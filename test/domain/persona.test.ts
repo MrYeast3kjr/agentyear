@@ -115,7 +115,7 @@ const PROFILES: readonly {
 }[] = [
   {
     expected: "multi-agent-conductor",
-    evidence: "agent-months",
+    evidence: "multi-agent-days",
     profile: { days: everyOtherWeekday, sessionsPerDay: 3, providers: ["claude", "codex", "opencode"] },
   },
   { expected: "night-owl", evidence: "hours", profile: { days: everyOtherWeekday, hour: 23 } },
@@ -225,6 +225,7 @@ describe("personas over synthetic heavy-cache profiles", () => {
   it.each([
     { days: [10], sessionsPerDay: 2, expected: "day-grid" },
     { days: range(0, 31), sessionsPerDay: 1, expected: "streak-grid" },
+    { days: [0, 2, 4, 6, 8, 10], sessionsPerDay: 2, expected: "multi-agent-days" },
   ])("draws recorded $expected days past the current local date", ({ days, sessionsPerDay, expected }) => {
     const report = synthesize({
       days,
@@ -262,8 +263,14 @@ describe("personas over synthetic heavy-cache profiles", () => {
     expect(orchestrated.persona).toMatchObject({
       id: "multi-agent-conductor",
       line: "You ran 2+ agents on 100% of your active days.",
-      evidence: { kind: "agent-months", providers: ["claude", "codex"] },
+      evidence: { kind: "multi-agent-days", year: 2026 },
     });
+    if (orchestrated.persona.evidence.kind !== "multi-agent-days") {
+      throw new Error("Expected multi-agent-days evidence");
+    }
+    expect(orchestrated.persona.evidence.dailyAgentCounts).toHaveLength(365);
+    expect(days.every((d) => orchestrated.persona.evidence.kind === "multi-agent-days" && orchestrated.persona.evidence.dailyAgentCounts[d] === 2)).toBe(true);
+    expect(orchestrated.persona.evidence.dailyAgentCounts[0]).toBe(0);
     expect(orchestrated.personaScores.find((s) => s.id === "multi-agent-conductor")).toEqual({
       id: "multi-agent-conductor",
       qualified: true,
@@ -272,6 +279,34 @@ describe("personas over synthetic heavy-cache profiles", () => {
       full: 0.7,
       score: 1,
     });
+  });
+
+  it("counts distinct agents per day in Conductor's multi-agent-days grid", () => {
+    // 10 active days: days 0..2 have 3 distinct agents, days 3..5 have 2 distinct agents,
+    // days 6..9 have 1 agent (even with 3 sessions on the same day). 6/10 = 60% multi-agent days.
+    const days = [2, 5, 8, 12, 15, 18, 22, 25, 28, 32];
+    const report = synthesize({
+      days,
+      sessionsPerDay: 3,
+      asOfLocalDay: dayString(40),
+      providerForSession: (_n, dayIdx, sessionInDay) => {
+        if (dayIdx < 3) return (["claude", "codex", "opencode"] as const)[sessionInDay]!;
+        if (dayIdx < 6) return sessionInDay === 0 ? "claude" : "codex";
+        return "claude";
+      },
+    });
+    expect(report.persona.id).toBe("multi-agent-conductor");
+    expect(report.persona.line).toBe("You ran 2+ agents on 60% of your active days.");
+    const ev = report.persona.evidence;
+    expect(ev.kind).toBe("multi-agent-days");
+    if (ev.kind !== "multi-agent-days") throw new Error("Expected multi-agent-days evidence");
+    expect(ev.year).toBe(2026);
+    expect(ev.lastDayIndex).toBe(40);
+    expect(ev.dailyAgentCounts).toHaveLength(365);
+    for (const d of [2, 5, 8]) expect(ev.dailyAgentCounts[d]).toBe(3);
+    for (const d of [12, 15, 18]) expect(ev.dailyAgentCounts[d]).toBe(2);
+    for (const d of [22, 25, 28, 32]) expect(ev.dailyAgentCounts[d]).toBe(1);
+    for (const d of [0, 1, 3, 40, 100]) expect(ev.dailyAgentCounts[d]).toBe(0);
   });
 
   it("measures single-agent model loyalty and falls back when models are split", () => {
