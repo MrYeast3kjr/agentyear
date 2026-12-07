@@ -148,12 +148,20 @@ export function renderTerminalSummary(
         `${style.dim("Cache savings:")} ${style.green(formatUsd(report.cacheSavingsUsd))}`,
       );
     }
-    if (report.unpricedSessionCount > 0) {
-      costParts.push(
-        style.dim(`(${formatInteger(report.unpricedSessionCount)} unpriced)`),
-      );
-    }
     lines.push(costParts.join("   "));
+  }
+  if (report.unpricedSessionCount > 0) {
+    const count = report.unpricedSessionCount;
+    const sessions = `${formatInteger(count)} unpriced ${count === 1 ? "session" : "sessions"}`;
+    const explanation =
+      report.costUsd === null
+        ? `No USD estimate for ${sessions}.`
+        : `USD estimate excludes ${sessions}.`;
+    const models =
+      report.topUnpricedModels.length > 0
+        ? ` Top models in those sessions: ${report.topUnpricedModels.join(", ")}`
+        : "";
+    lines.push(style.dim(explanation + models));
   }
 
   const behaviorParts: string[] = [];

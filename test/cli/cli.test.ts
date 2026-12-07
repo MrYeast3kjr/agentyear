@@ -132,6 +132,54 @@ describe("agentyear CLI E2E", () => {
     expect(report.sessionCount).toBeGreaterThanOrEqual(4);
   });
 
+  it("explains which sessions the USD estimate excludes and names their most common models", async () => {
+    const ctx = await createFixtureIo();
+    const projects = path.join(ctx.io.homeDir, "projects", "fixture");
+    await mkdir(projects, { recursive: true });
+    const writeSession = async (id: string, models: readonly string[]) => {
+      const rows = models.map((model, index) =>
+        JSON.stringify({
+          type: "assistant",
+          sessionId: id,
+          timestamp: "2026-06-15T18:00:05.000Z",
+          message: {
+            id: `msg-${index}`,
+            model,
+            usage: { input_tokens: 1000, output_tokens: 1000 },
+          },
+        }),
+      );
+      await writeFile(path.join(projects, `${id}.jsonl`), rows.join("\n"));
+    };
+    await writeSession("excluded-1", ["unpriced-zeta", "unpriced-alpha"]);
+    await writeSession("excluded-2", ["unpriced-zeta", "unpriced-gamma"]);
+    await writeSession("excluded-3", ["unpriced-zeta", "unpriced-alpha"]);
+    await writeSession("excluded-4", ["unpriced-omega"]);
+    const io = {
+      ...ctx.io,
+      env: {
+        CLAUDE_CONFIG_DIR: ctx.io.homeDir,
+        CODEX_HOME: path.join(ctx.io.homeDir, "empty-codex"),
+        ANTIGRAVITY_DATA_DIR: path.join(ctx.io.homeDir, "empty-antigravity"),
+        T3_HOME: path.join(ctx.io.homeDir, "empty-t3"),
+      },
+    };
+
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    const unpricedOutput = ctx.getStdout();
+    expect(unpricedOutput).toContain("No USD estimate for 4 unpriced sessions.");
+
+    await writeSession("mixed", ["claude-sonnet-4-6", "unpriced-companion"]);
+    expect(await runCli(["--no-open"], io)).toBe(0);
+    const output = ctx.getStdout().slice(unpricedOutput.length);
+    expect(output).toContain("Est. API value: $0.02");
+    expect(output).toContain(
+      "USD estimate excludes 4 unpriced sessions. Top models in those sessions: unpriced-zeta, unpriced-alpha, unpriced-gamma",
+    );
+    expect(output).not.toContain("unpriced-companion");
+    expect(output).not.toContain("unpriced-omega");
+  });
+
   it("starts loopback studio server and opens URL when --no-open is not set", async () => {
     const openedUrls: string[] = [];
     const ctx = await createFixtureIo({

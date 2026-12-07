@@ -396,6 +396,7 @@ describe("aggregateRecap", () => {
       costUsd: null,
       cacheSavingsUsd: null,
       unpricedSessionCount: 0,
+      topUnpricedModels: [],
       sessionCount: 0,
       activeDays: 0,
       longestStreakDays: 0,

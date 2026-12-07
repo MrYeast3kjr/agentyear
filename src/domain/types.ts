@@ -137,6 +137,7 @@ export interface RecapReport {
   readonly costUsd: number | null;
   readonly cacheSavingsUsd: number | null;
   readonly unpricedSessionCount: number;
+  readonly topUnpricedModels: readonly string[];
   readonly sessionCount: number;
   readonly activeDays: number;
   readonly longestStreakDays: number;

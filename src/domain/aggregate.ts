@@ -17,6 +17,7 @@ import type {
 
 const MS_PER_DAY = 86_400_000;
 const DEFAULT_TOP_TOOLS_LIMIT = 10;
+const TOP_UNPRICED_MODELS_LIMIT = 3;
 
 export interface AggregateRecapOptions {
   readonly year: number;
@@ -297,6 +298,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
   let cacheSavingsSum = 0;
   let hasCacheSavings = false;
   let unpricedSessionCount = 0;
+  const unpricedModelSessions = new Map<string, number>();
 
   const monthlyTokens = new Array<number>(12).fill(0);
   const monthlyOutputTokens = new Array<number>(12).fill(0);
@@ -318,6 +320,12 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
       hasCost = true;
     } else {
       unpricedSessionCount += 1;
+      for (const model of Object.keys(session.models)) {
+        unpricedModelSessions.set(
+          model,
+          (unpricedModelSessions.get(model) ?? 0) + 1,
+        );
+      }
     }
 
     if (
@@ -536,6 +544,13 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     )
     .slice(0, topToolsLimit);
 
+  const topUnpricedModels = Array.from(unpricedModelSessions)
+    .sort(([modelA, countA], [modelB, countB]) =>
+      countB - countA || compareStrings(modelA, modelB),
+    )
+    .slice(0, TOP_UNPRICED_MODELS_LIMIT)
+    .map(([model]) => model);
+
   const models: ModelSummary[] = Array.from(modelBuckets.entries())
     .map(([model, acc]) => {
       const modelTotalTokens = totalTokenCount(acc.tokens);
@@ -663,6 +678,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     costUsd: hasCost ? costSum : null,
     cacheSavingsUsd: hasCacheSavings ? cacheSavingsSum : null,
     unpricedSessionCount,
+    topUnpricedModels,
     sessionCount: yearSessions.length,
     activeDays: sortedUniqueDays.length,
     longestStreakDays,
