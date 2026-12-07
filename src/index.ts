@@ -64,6 +64,7 @@ export {
   type PersonaEvidence,
   type PersonaId,
   type PersonaResult,
+  type PersonaScore,
   type ProviderCoverage,
   type ProviderId,
   type ProviderSummary,

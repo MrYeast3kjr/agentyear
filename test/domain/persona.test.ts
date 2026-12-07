@@ -29,6 +29,9 @@ interface Profile {
   readonly messagePeakHour?: number;
   readonly asOfLocalDay?: string;
   readonly providers?: readonly ProviderId[];
+  readonly providerForSession?: (session: number, dayIndex: number, sessionInDay: number) => ProviderId;
+  readonly modelForSession?: (session: number, provider: ProviderId) => string;
+  readonly outputForSession?: (session: number, provider: ProviderId) => number;
   readonly outputByProvider?: Readonly<Partial<Record<ProviderId, number>>>;
 }
 
@@ -40,7 +43,8 @@ function synthesize(profile: Profile): RecapReport {
   const providers = profile.providers ?? ["claude"];
   const perDay = profile.sessionsPerDay ?? 2;
   const sessions: NormalizedSessionRecord[] = [];
-  for (const offset of profile.days) {
+  for (let dayIdx = 0; dayIdx < profile.days.length; dayIdx += 1) {
+    const offset = profile.days[dayIdx]!;
     const localDay = dayString(offset);
     for (let i = 0; i < perDay; i += 1) {
       const n = sessions.length;
@@ -49,10 +53,18 @@ function synthesize(profile: Profile): RecapReport {
         typeof profile.durationMs === "function"
           ? profile.durationMs(n)
           : (profile.durationMs ?? 30 * MINUTE);
-      const provider = providers[n % providers.length]!;
+      const provider = profile.providerForSession
+        ? profile.providerForSession(n, dayIdx, i)
+        : providers[n % providers.length]!;
+      const model = profile.modelForSession
+        ? profile.modelForSession(n, provider)
+        : `${provider}-model`;
       const totals = {
         ...HEAVY_CACHE_TOTALS,
-        outputTokens: profile.outputByProvider?.[provider] ?? HEAVY_CACHE_TOTALS.outputTokens,
+        outputTokens:
+          profile.outputForSession?.(n, provider) ??
+          profile.outputByProvider?.[provider] ??
+          HEAVY_CACHE_TOTALS.outputTokens,
       };
       const startedAtUtc = `${localDay}T${String(hour).padStart(2, "0")}:00:00.000Z`;
       sessions.push({
@@ -67,8 +79,8 @@ function synthesize(profile: Profile): RecapReport {
         endedAtUtc: startedAtUtc,
         ...(durationMs === undefined ? {} : { activeDurationMs: durationMs }),
         localDay,
-        primaryModel: `${provider}-model`,
-        models: { [`${provider}-model`]: totals },
+        primaryModel: model,
+        models: { [model]: totals },
         totals,
         tokenDefinitionApplied: "anthropic-split",
         costUsd: 1,
@@ -124,7 +136,7 @@ const PROFILES: readonly {
   {
     expected: "daily-builder",
     evidence: "day-grid",
-    profile: { days: everyOtherWeekday, providers: ["claude", "codex"] },
+    profile: { days: everyOtherWeekday, sessionsPerDay: 1, providers: ["claude", "codex"] },
   },
 ];
 
@@ -211,42 +223,117 @@ describe("personas over synthetic heavy-cache profiles", () => {
   });
 
   it.each([
-    { days: [10], expected: "day-grid" },
-    { days: range(0, 31), expected: "streak-grid" },
-  ])("draws recorded $expected days past the current local date", ({ days, expected }) => {
-    const report = synthesize({ days, providers: ["claude", "codex"], asOfLocalDay: dayString(9) });
+    { days: [10], sessionsPerDay: 2, expected: "day-grid" },
+    { days: range(0, 31), sessionsPerDay: 1, expected: "streak-grid" },
+  ])("draws recorded $expected days past the current local date", ({ days, sessionsPerDay, expected }) => {
+    const report = synthesize({
+      days,
+      sessionsPerDay,
+      providers: ["claude", "codex"],
+      asOfLocalDay: dayString(9),
+    });
     expect(report.persona.evidence).toMatchObject({ kind: expected, lastDayIndex: days.at(-1) });
   });
 
-  it("uses output share for Conductor qualification and its monthly evidence", () => {
-    const profile: Profile = {
-      days: everyOtherWeekday,
-      sessionsPerDay: 3,
-      providers: ["claude", "codex", "opencode"],
-    };
-    const conductor = synthesize({
-      ...profile,
-      outputByProvider: { claude: 5_000, codex: 3_500, opencode: 1_500 },
+  it("distinguishes sequential agent migration from parallel multi-agent days", () => {
+    // Same 50/50 claude/codex spread across 20 active days (40 sessions):
+    // migrating across months has 0% multi-agent days, while orchestrating has 100%.
+    const days = [...range(4, 10, 3), ...range(100, 10, 3)];
+    const migrated = synthesize({
+      days,
+      sessionsPerDay: 2,
+      providerForSession: (_n, dayIdx) => (dayIdx < 10 ? "claude" : "codex"),
     });
-    expect(conductor.persona.id).toBe("multi-agent-conductor");
-    expect(conductor.persona.evidence).toMatchObject({
-      kind: "agent-months",
-      providers: ["claude", "codex", "opencode"],
+    expect(migrated.persona.id).toBe("daily-builder");
+    expect(migrated.personaScores.find((s) => s.id === "multi-agent-conductor")).toEqual({
+      id: "multi-agent-conductor",
+      qualified: false,
+      value: 0,
+      threshold: 0.3,
+      full: 0.7,
+      score: 0,
     });
-    const evidence = conductor.persona.evidence;
-    if (evidence.kind === "agent-months") {
-      expect(evidence.monthlyOutputTokens[0]).toEqual([60_000, 42_000, 18_000]);
-    }
-    const belowThreshold = synthesize({
-      ...profile,
-      outputByProvider: { claude: 5_001, codex: 3_500, opencode: 1_499 },
+
+    const orchestrated = synthesize({
+      days,
+      sessionsPerDay: 2,
+      providerForSession: (_n, _dayIdx, sessionInDay) => (sessionInDay === 0 ? "claude" : "codex"),
     });
-    expect(belowThreshold.persona.id).toBe("daily-builder");
+    expect(orchestrated.persona).toMatchObject({
+      id: "multi-agent-conductor",
+      line: "You ran 2+ agents on 100% of your active days.",
+      evidence: { kind: "agent-months", providers: ["claude", "codex"] },
+    });
+    expect(orchestrated.personaScores.find((s) => s.id === "multi-agent-conductor")).toEqual({
+      id: "multi-agent-conductor",
+      qualified: true,
+      value: 1,
+      threshold: 0.3,
+      full: 0.7,
+      score: 1,
+    });
+  });
+
+  it("measures single-agent model loyalty and falls back when models are split", () => {
+    const singleAgentLoyal = synthesize({
+      days: everyOtherWeekday.slice(0, 25),
+      sessionsPerDay: 1,
+      providers: ["claude"],
+      modelForSession: (n) => (n < 23 ? "claude-opus-5-5" : "claude-sonnet-5-5"),
+    });
+    expect(singleAgentLoyal.persona).toMatchObject({
+      id: "loyalist",
+      line: "claude-opus-5-5 wrote 92% of your output.",
+      evidence: { kind: "agent-models", provider: "claude" },
+    });
+    expect(singleAgentLoyal.personaScores.find((s) => s.id === "loyalist")).toEqual({
+      id: "loyalist",
+      qualified: true,
+      value: 0.92,
+      threshold: 0.8,
+      full: 1,
+      score: expect.closeTo(0.6, 5),
+    });
+
+    const singleAgentSplit = synthesize({
+      days: everyOtherWeekday.slice(0, 20),
+      sessionsPerDay: 1,
+      providers: ["claude"],
+      modelForSession: (n) => (n % 2 === 0 ? "claude-opus-5-5" : "claude-sonnet-5-5"),
+    });
+    expect(singleAgentSplit.persona.id).toBe("daily-builder");
+    expect(singleAgentSplit.personaScores.find((s) => s.id === "loyalist")).toMatchObject({
+      id: "loyalist",
+      qualified: false,
+      value: 0.5,
+      threshold: 0.8,
+      full: 1,
+      score: 0,
+    });
+
+    const multiAgentLoyal = synthesize({
+      days: everyOtherWeekday.slice(0, 20),
+      sessionsPerDay: 1,
+      providerForSession: (_n, dayIdx) => (dayIdx < 18 ? "claude" : "codex"),
+    });
+    expect(multiAgentLoyal.persona).toMatchObject({
+      id: "loyalist",
+      line: "Claude Code wrote 90% of your output.",
+      evidence: { kind: "agent-models", provider: "claude" },
+    });
+    expect(multiAgentLoyal.personaScores.find((s) => s.id === "loyalist")).toMatchObject({
+      id: "loyalist",
+      qualified: true,
+      value: 0.9,
+      threshold: 0.85,
+      full: 1,
+    });
   });
 
   it("requires a session longer than four hours for Marathoner", () => {
     const profile: Profile = {
       days: everyOtherWeekday,
+      sessionsPerDay: 1,
       providers: ["claude", "codex"],
       durationMs: (n) => (n === 0 ? 240 * MINUTE : 90 * MINUTE),
     };

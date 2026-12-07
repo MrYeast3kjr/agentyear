@@ -205,6 +205,23 @@ describe("aggregateRecap", () => {
       providers: [],
       coverage: [],
       alternatePersona: null,
+      personaScores: [
+        { id: "multi-agent-conductor", qualified: false },
+        { id: "night-owl", qualified: false },
+        { id: "early-bird", qualified: false },
+        {
+          id: "relentless-shipper",
+          qualified: false,
+          value: 0,
+          threshold: 30,
+          full: 120,
+          score: 0,
+        },
+        { id: "weekend-warrior", qualified: false },
+        { id: "marathoner", qualified: false },
+        { id: "sprinter", qualified: false },
+        { id: "loyalist", qualified: false },
+      ],
       hasPartialCoverage: false,
     });
   });

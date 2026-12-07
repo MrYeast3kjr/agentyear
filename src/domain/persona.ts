@@ -5,6 +5,7 @@ import type {
   PersonaEvidence,
   PersonaId,
   PersonaResult,
+  PersonaScore,
   ProviderId,
   ProviderSummary,
 } from "./types.js";
@@ -44,12 +45,14 @@ export interface DerivePersonasInput {
 export interface DerivedPersonas {
   readonly persona: PersonaResult;
   readonly alternatePersona: PersonaResult | null;
+  readonly personaScores: readonly PersonaScore[];
 }
 
 interface PersonaSignals {
   readonly year: number;
   readonly sessionCount: number;
   readonly activeDays: number;
+  readonly multiAgentDays: number;
   readonly spanDays: number;
   readonly providers: readonly ProviderSummary[];
   readonly timedSessions: number;
@@ -96,7 +99,24 @@ function count(value: number): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
-const NUMBER_WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six"];
+function providersWithOutput(s: PersonaSignals): readonly ProviderSummary[] {
+  return s.providers.filter((p) => p.tokens.outputTokens > 0);
+}
+
+function multiAgentDayShare(s: PersonaSignals): number {
+  return s.activeDays > 0 ? s.multiAgentDays / s.activeDays : 0;
+}
+
+function topModelsForProvider(
+  s: PersonaSignals,
+  provider: ProviderSummary,
+): readonly { readonly model: string; readonly share: number }[] {
+  const byModel = s.modelOutputByProvider.get(provider.provider) ?? new Map<string, number>();
+  return Array.from(byModel)
+    .filter(([, output]) => output > 0)
+    .sort(([ma, a], [mb, b]) => b - a || (ma < mb ? -1 : 1))
+    .map(([model, output]) => ({ model, share: output / provider.tokens.outputTokens }));
+}
 
 function hourShare(s: PersonaSignals, hours: readonly number[]): number {
   const inWindow = hours.reduce((sum, h) => sum + (s.sessionsByHour[h] ?? 0), 0);
@@ -149,13 +169,11 @@ const PERSONA_RULES: readonly [PersonaPresentation, ...PersonaRule[]] = [
     id: "multi-agent-conductor",
     title: "Multi-Agent Conductor",
     accent: "#e3b25a",
-    measure: (s) => s.sessionCount >= CONDUCTOR_MIN_SESSIONS
-      ? { value: s.providers[2]?.share ?? 0, threshold: 0.15, full: 0.3 }
-      : null,
-    line: (s) => {
-      const agents = s.providers.filter((p) => p.tokens.outputTokens > 0).length;
-      return `${NUMBER_WORDS[agents] ?? count(agents)} agents, and none wrote more than ${pct(s.providers[0]?.share ?? 0)} of your output.`;
-    },
+    measure: (s) =>
+      s.sessionCount >= CONDUCTOR_MIN_SESSIONS && providersWithOutput(s).length >= 2
+        ? { value: multiAgentDayShare(s), threshold: 0.3, full: 0.7 }
+        : null,
+    line: (s) => `You ran 2+ agents on ${pct(multiAgentDayShare(s))} of your active days.`,
     evidence: (s) => {
       const providers = s.providers.filter((p) => p.share > 0).map((p) => p.provider);
       return {
@@ -264,22 +282,30 @@ const PERSONA_RULES: readonly [PersonaPresentation, ...PersonaRule[]] = [
     title: "Loyalist",
     accent: "#c9906f",
     fallback: true,
-    measure: (s) => ({ value: s.providers[0]?.share ?? 0, threshold: 0.85, full: 1 }),
+    measure: (s) => {
+      const active = providersWithOutput(s);
+      if (active.length === 0) return null;
+      if (active.length === 1) {
+        const topModel = topModelsForProvider(s, active[0]!)[0];
+        return topModel ? { value: topModel.share, threshold: 0.8, full: 1 } : null;
+      }
+      return { value: active[0]!.share, threshold: 0.85, full: 1 };
+    },
     line: (s) => {
-      const top = s.providers[0];
+      const active = providersWithOutput(s);
+      if (active.length === 1) {
+        const topModel = topModelsForProvider(s, active[0]!)[0];
+        return topModel ? `${topModel.model} wrote ${pct(topModel.share)} of your output.` : "";
+      }
+      const top = active[0] ?? s.providers[0];
       return top ? `${PROVIDER_LABELS[top.provider]} wrote ${pct(top.share)} of your output.` : "";
     },
     evidence: (s) => {
-      const top = s.providers[0]!;
-      const byModel = s.modelOutputByProvider.get(top.provider) ?? new Map<string, number>();
+      const top = providersWithOutput(s)[0] ?? s.providers[0]!;
       return {
         kind: "agent-models",
         provider: top.provider,
-        models: Array.from(byModel)
-          .filter(([, output]) => output > 0)
-          .sort(([ma, a], [mb, b]) => b - a || (ma < mb ? -1 : 1))
-          .slice(0, AGENT_MODELS_SHOWN)
-          .map(([model, output]) => ({ model, share: output / top.tokens.outputTokens })),
+        models: topModelsForProvider(s, top).slice(0, AGENT_MODELS_SHOWN),
       };
     },
   },
@@ -324,6 +350,7 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
   const timedDays = new Set<number>();
   const dailyOutputTokens = new Array<number | null>(daysInYear).fill(null);
   const dailySessions = new Array<number>(daysInYear).fill(0);
+  const dailyProviders = Array.from({ length: daysInYear }, () => new Set<ProviderId>());
   const durationsMs: number[] = [];
   const providerMonthlyOutput = new Map<ProviderId, number[]>();
   const modelOutputByProvider = new Map<ProviderId, Map<string, number>>();
@@ -333,6 +360,7 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
     if (dayIndex >= 0 && dayIndex < daysInYear) {
       dailySessions[dayIndex] = (dailySessions[dayIndex] ?? 0) + 1;
       dailyOutputTokens[dayIndex] = (dailyOutputTokens[dayIndex] ?? 0) + session.totals.outputTokens;
+      dailyProviders[dayIndex]!.add(session.provider);
     }
 
     try {
@@ -377,11 +405,15 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
 
   const activeDaysByWeekday = new Array<number>(7).fill(0);
   let activeDays = 0;
+  let multiAgentDays = 0;
   let firstDay = -1;
   let lastDay = -1;
   dailySessions.forEach((sessions, index) => {
     if (sessions === 0) return;
     activeDays += 1;
+    if ((dailyProviders[index]?.size ?? 0) >= 2) {
+      multiAgentDays += 1;
+    }
     if (firstDay < 0) firstDay = index;
     lastDay = index;
     const mondayFirst = (new Date(yearStartMs + index * MS_PER_DAY).getUTCDay() + 6) % 7;
@@ -392,6 +424,7 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
     year: input.year,
     sessionCount: input.sessions.length,
     activeDays,
+    multiAgentDays,
     spanDays: firstDay < 0 ? 0 : lastDay - firstDay + 1,
     providers: input.providers,
     timedSessions: sessionsByHour.reduce((sum, sessions) => sum + sessions, 0),
@@ -412,12 +445,31 @@ function collectSignals(input: DerivePersonasInput): PersonaSignals {
 export function derivePersonas(input: DerivePersonasInput): DerivedPersonas {
   const signals = collectSignals(input);
   const [fallback, ...rules] = PERSONA_RULES;
-  const ranked = rules.flatMap((rule, order) => {
+  const personaScores: PersonaScore[] = [];
+  const ranked: { readonly rule: PersonaRule; readonly order: number; readonly score: number }[] = [];
+
+  rules.forEach((rule, order) => {
     const m = rule.measure(signals);
-    return m !== null && m.value >= m.threshold
-      ? [{ rule, order, score: Math.min(1, (m.value - m.threshold) / (m.full - m.threshold)) }]
-      : [];
-  }).sort((a, b) =>
+    if (m === null) {
+      personaScores.push({ id: rule.id, qualified: false });
+      return;
+    }
+    const qualified = m.value >= m.threshold;
+    const score = Math.max(0, Math.min(1, (m.value - m.threshold) / (m.full - m.threshold)));
+    personaScores.push({
+      id: rule.id,
+      qualified,
+      value: m.value,
+      threshold: m.threshold,
+      full: m.full,
+      score,
+    });
+    if (qualified) {
+      ranked.push({ rule, order, score });
+    }
+  });
+
+  ranked.sort((a, b) =>
     Number(a.rule.fallback === true) - Number(b.rule.fallback === true) ||
     b.score - a.score || a.order - b.order
   );
@@ -426,5 +478,6 @@ export function derivePersonas(input: DerivePersonasInput): DerivedPersonas {
   return {
     persona: toResult(first?.rule ?? fallback, signals),
     alternatePersona: second ? toResult(second.rule, signals) : null,
+    personaScores,
   };
 }
