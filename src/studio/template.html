@@ -94,6 +94,10 @@
     <header class="toolbar" aria-label="Recap card controls">
       <div class="group">
         <span class="brand">agentyear</span>
+        <div class="seg" role="group" aria-label="Card view">
+          <button id="btn-view-persona" type="button" aria-pressed="true">Persona</button>
+          <button id="btn-view-numbers" type="button" aria-pressed="false">Numbers</button>
+        </div>
         <div class="seg" role="group" aria-label="Card format">
           <button id="btn-horizontal" type="button" aria-pressed="true">Horizontal</button>
           <button id="btn-story" type="button" aria-pressed="false">Story</button>
@@ -145,15 +149,40 @@
       if (v >= 1e3) return (v / 1e3).toFixed(v >= 100e3 ? 0 : 1) + "K";
       return Math.round(v).toLocaleString("en-US");
     }
+    function xIntentUrl(text) {
+      const url = new URL("https://x.com/intent/post");
+      url.searchParams.set("text", text);
+      url.searchParams.set("url", "https://github.com/ValenFelizia/agentyear");
+      return url.toString();
+    }
     function buildXShareUrl(report, persona) {
       const text =
         "My " + report.year + " with AI coding agents: " + persona.title + ". " +
         fmtTokens(report.totals && report.totals.outputTokens) +
         " output tokens. Get yours: npx agentyear";
-      const url = new URL("https://x.com/intent/post");
-      url.searchParams.set("text", text);
-      url.searchParams.set("url", "https://github.com/ValenFelizia/agentyear");
-      return url.toString();
+      return xIntentUrl(text);
+    }
+    function buildNumbersXShareUrl(report) {
+      const t = (report && report.totals) || {};
+      const uncached = typeof t.uncachedInputTokens === "number" && Number.isFinite(t.uncachedInputTokens) ? t.uncachedInputTokens : 0;
+      const cached = typeof t.cachedInputTokens === "number" && Number.isFinite(t.cachedInputTokens) ? t.cachedInputTokens : 0;
+      const write = typeof t.cacheCreationTokens === "number" && Number.isFinite(t.cacheCreationTokens) ? t.cacheCreationTokens : 0;
+      const output = typeof t.outputTokens === "number" && Number.isFinite(t.outputTokens) ? t.outputTokens : 0;
+      const processed = typeof report.totalTokens === "number" && Number.isFinite(report.totalTokens)
+        ? report.totalTokens
+        : uncached + cached + write + output;
+      const read = uncached + cached + write;
+      let cacheClause = "";
+      if (read > 0) {
+        const ratio = cached / read;
+        const pct = ratio > 0 && ratio < 0.005 ? "<1%" : Math.round(ratio * 100) + "%";
+        cacheClause = ", " + pct + " read from cache";
+      }
+      const text =
+        "My " + report.year + " with AI coding agents: " +
+        fmtTokens(processed) + " tokens processed" + cacheClause +
+        ". Get yours: npx agentyear";
+      return xIntentUrl(text);
     }
   </script>
   <script>
@@ -192,11 +221,17 @@
         opencode: { label: "OpenCode", color: "#86a9b8" },
         antigravity: { label: "Antigravity", color: "#a397d6" },
       };
+      const TOKEN_BUCKETS = [
+        { key: "cache-read", field: "cachedInputTokens", label: "Cache read", color: "#6d8f7b" },
+        { key: "uncached-input", field: "uncachedInputTokens", label: "Uncached input", color: "#86a9b8" },
+        { key: "cache-write", field: "cacheCreationTokens", label: "Cache write", color: "#c29b73" },
+        { key: "output", field: "outputTokens", label: "Output", color: C.text },
+      ];
       const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
       const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
       const MS_PER_DAY = 86400000;
 
-      const state = { report: null, format: "horizontal", hideUsd: false, showAlternate: false };
+      const state = { report: null, view: "persona", format: "horizontal", hideUsd: false, showAlternate: false };
 
       // ---------- formatting ----------
 
@@ -241,6 +276,13 @@
 
       // ---------- card model: every string and series the card draws ----------
 
+      function buildCoverage(report) {
+        const coverage = (Array.isArray(report.coverage) ? report.coverage : []).map(function (c) {
+          return providerLabel(c.provider) + " " + (fmtSpan(c.earliestDay, c.latestDay) || "none") + (c.partial ? " (partial)" : "");
+        });
+        return coverage.length > 0 ? "Coverage: " + coverage.join(" · ") : "Coverage: no agent history found";
+      }
+
       function buildCard(report, persona, hideUsd, format) {
         const providers = Array.isArray(report.providers) ? report.providers.filter(function (p) { return num(p.share) > 0; }) : [];
         const stats = [
@@ -253,9 +295,6 @@
         ];
         if (!hideUsd) stats.push(["Est. API value", fmtUsd(report.costUsd) ?? "—"]);
         if (!hideUsd && format === "story") stats.push(["Cache savings", fmtUsd(report.cacheSavingsUsd) ?? "—"]);
-        const coverage = (Array.isArray(report.coverage) ? report.coverage : []).map(function (c) {
-          return providerLabel(c.provider) + " " + (fmtSpan(c.earliestDay, c.latestDay) || "none") + (c.partial ? " (partial)" : "");
-        });
         return {
           year: report.year,
           span: fmtSpan(report.dateSpan && report.dateSpan.earliestDay, report.dateSpan && report.dateSpan.latestDay) || "No sessions yet",
@@ -269,7 +308,128 @@
           topModels: (Array.isArray(report.models) ? report.models : []).slice(0, 3).map(function (m) {
             return { model: m.model, share: num(m.share) };
           }),
-          coverage: coverage.length > 0 ? "Coverage: " + coverage.join(" · ") : "Coverage: no agent history found",
+          coverage: buildCoverage(report),
+        };
+      }
+
+      function buildNumbersCard(report, persona, hideUsd) {
+        const t = report.totals || {};
+        const uncached = num(t.uncachedInputTokens);
+        const cacheRead = num(t.cachedInputTokens);
+        const cacheWrite = num(t.cacheCreationTokens);
+        const output = num(t.outputTokens);
+        const totalTokens = typeof report.totalTokens === "number" && Number.isFinite(report.totalTokens)
+          ? report.totalTokens
+          : uncached + cacheRead + cacheWrite + output;
+        const inputTotal = uncached + cacheRead + cacheWrite;
+        const cacheInsight = inputTotal > 0
+          ? fmtPct(cacheRead / inputTotal) + " of what your agents read came from cache."
+          : null;
+
+        const activeProviders = (Array.isArray(report.providers) ? report.providers : [])
+          .filter(function (p) { return num(p.totalTokens) > 0; })
+          .slice()
+          .sort(function (a, b) {
+            return num(b.totalTokens) - num(a.totalTokens) || (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0);
+          });
+
+        const agents = activeProviders.map(function (p) {
+          const tokens = num(p.totalTokens);
+          const share = totalTokens > 0 ? tokens / totalTokens : 0;
+          const sessions = num(p.sessionCount);
+          const costUsd = typeof p.costUsd === "number" && Number.isFinite(p.costUsd) ? p.costUsd : null;
+          return {
+            id: p.provider,
+            label: providerLabel(p.provider),
+            color: providerColor(p.provider),
+            sessions: sessions,
+            sessionsText: fmtCount(sessions) + (sessions === 1 ? " session" : " sessions"),
+            tokens: tokens,
+            tokensText: fmtTokens(tokens),
+            share: share,
+            shareText: fmtPct(share),
+            costUsd: costUsd,
+            costText: hideUsd ? null : (fmtUsd(costUsd) ?? "—"),
+            dailyTokens: Array.isArray(p.dailyTokens) ? p.dailyTokens : [],
+          };
+        });
+
+        let costInsight = null;
+        if (!hideUsd && totalTokens > 0) {
+          const priced = agents.filter(function (a) { return a.costUsd !== null && a.costUsd >= 0 && a.share > 0; });
+          const totalCost = priced.reduce(function (sum, a) { return sum + a.costUsd; }, 0);
+          if (priced.length >= 2 && totalCost > 0) {
+            let best = null;
+            priced.forEach(function (a) {
+              const costShare = a.costUsd / totalCost;
+              const ratio = costShare / a.share;
+              if (!best || ratio < best.ratio) {
+                best = { agent: a, tokenShare: a.share, costShare: costShare, ratio: ratio };
+              }
+            });
+            if (best && best.ratio < 0.5) {
+              costInsight =
+                best.agent.label + " handled " + fmtPct(best.tokenShare) +
+                " of the tokens for " + fmtPct(best.costShare) + " of the bill.";
+            }
+          }
+        }
+
+        const weekCount = 53;
+        const weeks = [];
+        for (let w = 0; w < weekCount; w += 1) {
+          weeks.push({ total: 0, segments: [] });
+        }
+        agents.forEach(function (a) {
+          const byWeek = new Array(weekCount).fill(0);
+          a.dailyTokens.forEach(function (v, dayIdx) {
+            const w = Math.floor(dayIdx / 7);
+            if (w >= 0 && w < weekCount) byWeek[w] += num(v);
+          });
+          for (let w = 0; w < weekCount; w += 1) {
+            if (byWeek[w] > 0) {
+              weeks[w].segments.push({ id: a.id, color: a.color, tokens: byWeek[w] });
+              weeks[w].total += byWeek[w];
+            }
+          }
+        });
+        const maxWeekTokens = weeks.reduce(function (max, wk) { return Math.max(max, wk.total); }, 0);
+
+        const yearStartMs = Date.UTC(report.year, 0, 1);
+        const daysInYear = Math.round((Date.UTC(report.year + 1, 0, 1) - yearStartMs) / MS_PER_DAY);
+        const monthOffsets = MONTHS.map(function (_, i) {
+          return (Date.UTC(report.year, i, 1) - yearStartMs) / MS_PER_DAY / daysInYear;
+        });
+
+        const buckets = TOKEN_BUCKETS.map(function (b) {
+          const tokens = num(t[b.field]);
+          return { key: b.key, label: b.label, tokens: tokens, tokensText: fmtTokens(tokens), color: b.color };
+        }).filter(function (b) { return b.tokens > 0; });
+
+        let readWriteInsight = null;
+        if (output > 0) {
+          const n = Math.round(inputTotal / output);
+          readWriteInsight = "Read " + fmtCount(n) + (n === 1 ? " token" : " tokens") + " for every one written.";
+        }
+
+        const sessionCount = num(report.sessionCount);
+        return {
+          year: report.year,
+          span: fmtSpan(report.dateSpan && report.dateSpan.earliestDay, report.dateSpan && report.dateSpan.latestDay) || "No sessions yet",
+          accent: persona.accent,
+          eyebrow: "Your " + report.year + " in numbers",
+          hero: fmtTokens(totalTokens),
+          heroSubline: "tokens processed across " + fmtCount(sessionCount) + (sessionCount === 1 ? " session" : " sessions"),
+          cacheInsight: cacheInsight,
+          agents: agents,
+          hideUsd: Boolean(hideUsd),
+          costInsight: costInsight,
+          weeks: weeks,
+          maxWeekTokens: maxWeekTokens,
+          monthOffsets: monthOffsets,
+          buckets: buckets,
+          readWriteInsight: readWriteInsight,
+          coverage: buildCoverage(report),
         };
       }
 
@@ -861,17 +1021,383 @@
         }
       }
 
+      // ---------- numbers card (horizontal 1200x675 & story 1080x1920) ----------
+
+      function drawWeeklyBars(ctx, card, x, top, w, h, gap, stubH, radius) {
+        const weeks = card.weeks;
+        const count = weeks.length;
+        const max = card.maxWeekTokens;
+        const bw = (w - gap * (count - 1)) / count;
+        for (let i = 0; i < count; i += 1) {
+          const wk = weeks[i];
+          const bx = x + i * (bw + gap);
+          if (!(wk.total > 0) || !(max > 0)) {
+            roundRect(ctx, bx, top + h - stubH, bw, stubH, radius, C.cellIdle);
+            continue;
+          }
+          let yb = top + h;
+          wk.segments.forEach(function (seg) {
+            const segH = h * (seg.tokens / max);
+            const drawH = segH > 2 ? segH - 1 : Math.max(1, segH);
+            const yTop = Math.max(top, yb - segH);
+            ctx.fillStyle = seg.color;
+            ctx.fillRect(bx, yTop, bw, Math.min(drawH, yb - yTop));
+            yb -= segH;
+          });
+        }
+      }
+
+      function drawMonthAxis(ctx, card, x, top, w, s) {
+        const o = { size: s.axis, family: "mono", color: C.axis };
+        MONTHS.forEach(function (m, i) {
+          draw(ctx, m.toUpperCase(), x + w * card.monthOffsets[i], top, o);
+        });
+      }
+
+      function drawTokenBar(ctx, buckets, x, top, w, h, radius, gap, minSegW) {
+        if (buckets.length === 0) {
+          roundRect(ctx, x, top, w, h, radius, C.cellIdle);
+          return;
+        }
+        const sum = buckets.reduce(function (acc, b) { return acc + b.tokens; }, 0);
+        if (!(sum > 0)) {
+          roundRect(ctx, x, top, w, h, radius, C.cellIdle);
+          return;
+        }
+        const avail = Math.max(0, w - gap * (buckets.length - 1));
+        const widths = buckets.map(function (b) { return avail * (b.tokens / sum); });
+        let deficit = 0;
+        let maxIdx = 0;
+        widths.forEach(function (sw, i) {
+          if (sw > widths[maxIdx]) maxIdx = i;
+          if (sw < minSegW) {
+            deficit += minSegW - sw;
+            widths[i] = minSegW;
+          }
+        });
+        if (deficit > 0 && widths[maxIdx] > minSegW + deficit) {
+          widths[maxIdx] -= deficit;
+        }
+        let cx = x;
+        buckets.forEach(function (b, i) {
+          roundRect(ctx, cx, top, widths[i], h, radius, b.color);
+          cx += widths[i] + gap;
+        });
+      }
+
+      function layoutTokenLegend(ctx, buckets, maxW, labelO, valO, itemGap, allowWrap) {
+        const lh = normalLineHeight(ctx, labelO);
+        const dotW = labelO.size * 0.64;
+        const dotGap = Math.round(labelO.size * 0.45);
+        const rows = [];
+        let row = [];
+        let cx = 0;
+        buckets.forEach(function (b) {
+          const itemW = dotW + dotGap + width(ctx, b.label + " ", labelO) + width(ctx, b.tokensText, valO);
+          const needed = row.length > 0 ? itemGap + itemW : itemW;
+          if (allowWrap && row.length > 0 && cx + needed > maxW) {
+            rows.push(row);
+            row = [b];
+            cx = itemW;
+          } else {
+            row.push(b);
+            cx += needed;
+          }
+        });
+        if (row.length > 0) rows.push(row);
+        return { rows: rows, lineHeight: lh, dotGap: dotGap };
+      }
+
+      function drawTokenLegendRows(ctx, layout, x, top, labelO, valO, itemGap, rowGap) {
+        let cy = top;
+        let lastRowEndX = x;
+        layout.rows.forEach(function (items, rIdx) {
+          let cx = x;
+          items.forEach(function (b, i) {
+            if (i > 0) cx += itemGap;
+            cx += dot(ctx, cx, cy, labelO, b.color) + layout.dotGap;
+            cx += draw(ctx, b.label + " ", cx, cy, labelO);
+            cx += draw(ctx, b.tokensText, cx, cy, valO);
+          });
+          lastRowEndX = cx;
+          if (rIdx < layout.rows.length - 1) cy += layout.lineHeight + rowGap;
+        });
+        return {
+          height: layout.rows.length * layout.lineHeight + Math.max(0, layout.rows.length - 1) * rowGap,
+          lastRowEndX: lastRowEndX,
+        };
+      }
+
+      function drawNumbersHorizontal(ctx, card) {
+        const X = 56, R = 1144, T = 46, B = 635;
+        const W = R - X;
+        const colW = 684;
+        const sideX = R - 340;
+        const sideW = 340;
+        const labelO = { size: H_SIZES.label, family: "mono", spacing: H_SIZES.label * 0.12, color: C.label };
+        const labelH = normalLineHeight(ctx, labelO);
+        const axisH = normalLineHeight(ctx, { size: H_SIZES.axis, family: "mono" });
+
+        const footO = { size: 11, family: "mono", color: C.foot };
+        const footRuleY = drawFooter(ctx, card, X, R, B, 12, 32, footO, footO, " · ");
+
+        let y = T + drawTop(ctx, card, X, T, W, 12.5) + 28;
+        const mainTop = y;
+
+        // Bottom full-width block: Tokens by type (anchored above footer).
+        const legLabelO = { size: 13, color: C.muted };
+        const legValO = { size: 13, weight: 500, color: C.text };
+        const legLayout = layoutTokenLegend(ctx, card.buckets, W, legLabelO, legValO, 22, false);
+        const rwO = { size: 18, family: "serif", color: C.text, align: "right" };
+        const legendRowH = Math.max(legLayout.lineHeight, normalLineHeight(ctx, rwO));
+        const barH = 8;
+        const tokensBlockH = labelH + 10 + barH + 14 + legendRowH;
+        const tokensTop = footRuleY - 18 - tokensBlockH;
+
+        drawLabel(ctx, "Tokens by type", X, tokensTop, H_SIZES);
+        drawTokenBar(ctx, card.buckets, X, tokensTop + labelH + 10, W, barH, 2, 2, 3);
+        const legendY = tokensTop + labelH + 10 + barH + 14;
+        const drawnLeg = drawTokenLegendRows(ctx, legLayout, X, legendY, legLabelO, legValO, 22, 0);
+        if (card.readWriteInsight) {
+          const maxRwW = Math.max(120, R - drawnLeg.lastRowEndX - 20);
+          draw(ctx, card.readWriteInsight, R, legendY, Object.assign({ lineHeight: legLayout.lineHeight, maxWidth: maxRwW }, rwO));
+        }
+
+        // Left column: eyebrow, hero, subline, insight 1, weekly chart.
+        const eyebrow = { size: 12, family: "mono", spacing: 12 * 0.14, color: card.accent };
+        draw(ctx, card.eyebrow.toUpperCase(), X, y, eyebrow);
+        y += normalLineHeight(ctx, eyebrow) + 6;
+
+        const hero = { size: 112, weight: 600, spacing: -112 * 0.05, lineHeight: 112 * 0.9 };
+        draw(ctx, card.hero, X, y, hero);
+        y += hero.lineHeight + 8;
+
+        const sub = { size: 15.5, color: C.muted };
+        draw(ctx, card.heroSubline, X, y, sub);
+        y += normalLineHeight(ctx, sub) + 16;
+
+        if (card.cacheInsight) {
+          const ins1 = { size: 26, family: "serif", color: C.text, lineHeight: 30 };
+          wrap(ctx, card.cacheInsight, colW, ins1).slice(0, 2).forEach(function (l) {
+            draw(ctx, l, X, y, ins1);
+            y += ins1.lineHeight;
+          });
+          y += 18;
+        } else {
+          y += 12;
+        }
+
+        const chartBottom = tokensTop - 22;
+        const chartLabelTop = Math.max(y, chartBottom - (labelH + 10 + 132 + H_SIZES.axisGap + axisH));
+        drawLabel(ctx, "Weekly processed tokens", X, chartLabelTop, H_SIZES);
+        const chartTop = chartLabelTop + labelH + 10;
+        const chartH = Math.max(64, chartBottom - chartTop - H_SIZES.axisGap - axisH);
+        drawWeeklyBars(ctx, card, X, chartTop, colW, chartH, 3, 2, 1);
+        drawMonthAxis(ctx, card, X, chartTop + chartH + H_SIZES.axisGap, colW, H_SIZES);
+
+        // Right column: By agent table + Insight 2.
+        let sy = mainTop;
+        const tokensX = card.hideUsd ? R - 48 : R - 122;
+        const shareX = card.hideUsd ? R : R - 80;
+        const tokensHeaderX = shareX;
+        const barW = card.hideUsd ? 110 : 92;
+
+        drawLabel(ctx, "By agent", sideX, sy, H_SIZES);
+        draw(ctx, "TOKENS", tokensHeaderX, sy, Object.assign({ align: "right" }, labelO));
+        if (!card.hideUsd) {
+          draw(ctx, "EST. USD", R, sy, Object.assign({ align: "right" }, labelO));
+        }
+        sy += labelH + 10;
+        rule(ctx, sideX, sy, sideW, C.rule);
+        sy += 1;
+
+        const nameO = { size: 14.5, color: C.text };
+        const nameLh = normalLineHeight(ctx, nameO);
+        const sessO = { size: 12, color: C.label };
+        const sessLh = normalLineHeight(ctx, sessO);
+        const tokO = { size: 14.5, weight: 500, color: C.text, align: "right" };
+        const pctO = { size: 14.5, color: C.muted, align: "right" };
+        const usdO = { size: 14.5, weight: 500, color: C.text, align: "right" };
+        const dotOffset = nameO.size * 0.64 + 8;
+
+        card.agents.forEach(function (a) {
+          const rowTop = sy + 9;
+          dot(ctx, sideX, rowTop, nameO, a.color);
+          draw(ctx, a.label, sideX + dotOffset, rowTop, Object.assign({ maxWidth: tokensX - sideX - dotOffset - 54 }, nameO));
+          draw(ctx, a.tokensText, tokensX, rowTop, tokO);
+          draw(ctx, a.shareText, shareX, rowTop, pctO);
+          if (!card.hideUsd) {
+            draw(ctx, a.costText, R, rowTop, usdO);
+          }
+
+          const line2Top = rowTop + nameLh + 2;
+          draw(ctx, a.sessionsText, sideX + dotOffset, line2Top, sessO);
+          const trackY = line2Top + (sessLh - 3) / 2;
+          roundRect(ctx, shareX - barW, trackY, barW, 3, 1.5, C.cellIdle);
+          roundRect(ctx, shareX - barW, trackY, Math.max(3, barW * a.share), 3, 1.5, a.color);
+
+          sy = line2Top + sessLh + 9;
+          rule(ctx, sideX, sy, sideW, C.rule);
+          sy += 1;
+        });
+
+        if (card.costInsight) {
+          sy += 20;
+          const ins2 = { size: 22, family: "serif", color: C.text, lineHeight: 27 };
+          wrap(ctx, card.costInsight, sideW, ins2).slice(0, 3).forEach(function (l) {
+            if (sy + ins2.lineHeight <= tokensTop - 12) {
+              draw(ctx, l, sideX, sy, ins2);
+              sy += ins2.lineHeight;
+            }
+          });
+        }
+      }
+
+      function drawNumbersStory(ctx, card) {
+        const X = 84, R = 996, T = 72, B = 1856;
+        const w = R - X;
+        const labelO = { size: S_SIZES.label, family: "mono", spacing: S_SIZES.label * 0.12, color: C.label };
+        const labelH = normalLineHeight(ctx, labelO);
+        const axisH = S_SIZES.axisGap + normalLineHeight(ctx, { size: S_SIZES.axis, family: "mono" });
+
+        const footO = { size: 18, family: "mono", color: C.foot, lineHeight: 27 };
+        const cmdO = { size: 26, family: "mono", color: C.text };
+        const footRuleY = drawFooter(ctx, card, X, R, B, 26, 40, footO, cmdO);
+
+        let y = T + drawTop(ctx, card, X, T, w, 24) + 60;
+
+        const eyebrow = { size: 22, family: "mono", spacing: 22 * 0.14, color: card.accent };
+        draw(ctx, card.eyebrow.toUpperCase(), X, y, eyebrow);
+        y += normalLineHeight(ctx, eyebrow) + 14;
+
+        const hero = { size: 204, weight: 600, spacing: -204 * 0.055, lineHeight: 204 * 0.88 };
+        draw(ctx, card.hero, X, y, hero);
+        y += hero.lineHeight + 18;
+
+        const heroL = { size: 28, color: C.muted };
+        draw(ctx, card.heroSubline, X, y, heroL);
+        y += normalLineHeight(ctx, heroL) + 32;
+
+        if (card.cacheInsight) {
+          const ins1 = { size: 44, family: "serif", color: C.text, lineHeight: 52 };
+          wrap(ctx, card.cacheInsight, w, ins1).slice(0, 2).forEach(function (l) {
+            draw(ctx, l, X, y, ins1);
+            y += ins1.lineHeight;
+          });
+          y += 52;
+        } else {
+          y += 32;
+        }
+
+        // By agent table.
+        const tokensX = card.hideUsd ? R - 110 : R - 265;
+        const shareX = card.hideUsd ? R : R - 170;
+        const barW = card.hideUsd ? 230 : 210;
+
+        drawLabel(ctx, "By agent", X, y, S_SIZES);
+        draw(ctx, "TOKENS", shareX, y, Object.assign({ align: "right" }, labelO));
+        if (!card.hideUsd) {
+          draw(ctx, "EST. USD", R, y, Object.assign({ align: "right" }, labelO));
+        }
+        y += labelH + 16;
+        rule(ctx, X, y, w, C.rule);
+        y += 1;
+
+        const nameO = { size: 26, color: C.text };
+        const nameLh = normalLineHeight(ctx, nameO);
+        const sessO = { size: 20, color: C.label };
+        const sessLh = normalLineHeight(ctx, sessO);
+        const tokO = { size: 26, weight: 500, color: C.text, align: "right" };
+        const pctO = { size: 26, color: C.muted, align: "right" };
+        const usdO = { size: 26, weight: 500, color: C.text, align: "right" };
+        const dotOffset = nameO.size * 0.64 + 14;
+
+        card.agents.forEach(function (a) {
+          const rowTop = y + 18;
+          dot(ctx, X, rowTop, nameO, a.color);
+          draw(ctx, a.label, X + dotOffset, rowTop, Object.assign({ maxWidth: tokensX - X - dotOffset - 120 }, nameO));
+          draw(ctx, a.tokensText, tokensX, rowTop, tokO);
+          draw(ctx, a.shareText, shareX, rowTop, pctO);
+          if (!card.hideUsd) {
+            draw(ctx, a.costText, R, rowTop, usdO);
+          }
+
+          const line2Top = rowTop + nameLh + 6;
+          draw(ctx, a.sessionsText, X + dotOffset, line2Top, sessO);
+          const trackY = line2Top + (sessLh - 6) / 2;
+          roundRect(ctx, shareX - barW, trackY, barW, 6, 3, C.cellIdle);
+          roundRect(ctx, shareX - barW, trackY, Math.max(6, barW * a.share), 6, 3, a.color);
+
+          y = line2Top + sessLh + 18;
+          rule(ctx, X, y, w, C.rule);
+          y += 1;
+        });
+
+        if (card.costInsight) {
+          y += 28;
+          const ins2 = { size: 38, family: "serif", color: C.text, lineHeight: 44 };
+          wrap(ctx, card.costInsight, w, ins2).slice(0, 2).forEach(function (l) {
+            draw(ctx, l, X, y, ins2);
+            y += ins2.lineHeight;
+          });
+        }
+        y += 56;
+
+        // Pre-measure Tokens by type so the weekly chart adapts cleanly above footer.
+        const legLabelO = { size: 24, color: C.muted };
+        const legValO = { size: 24, weight: 500, color: C.text };
+        const legRowGap = 16;
+        const legItemGap = 44;
+        const legLayout = layoutTokenLegend(ctx, card.buckets, w, legLabelO, legValO, legItemGap, true);
+        const legH = legLayout.rows.length * legLayout.lineHeight + Math.max(0, legLayout.rows.length - 1) * legRowGap;
+        const rwO = { size: 36, family: "serif", color: C.text, lineHeight: 42 };
+        const rwLines = card.readWriteInsight ? wrap(ctx, card.readWriteInsight, w, rwO).slice(0, 2) : [];
+        const rwH = rwLines.length > 0 ? 22 + rwLines.length * rwO.lineHeight : 0;
+        const barH = 14;
+        const tokensBlockH = labelH + 18 + barH + 24 + legH + rwH;
+
+        const sectionGap = 56;
+        drawLabel(ctx, "Weekly processed tokens", X, y, S_SIZES);
+        y += labelH + 20;
+
+        const availableChartH = footRuleY - STORY_MIN_FOOT_GAP - y - axisH - sectionGap - tokensBlockH;
+        const chartH = Math.max(120, Math.min(280, availableChartH));
+        drawWeeklyBars(ctx, card, X, y, w, chartH, 5, 4, 2);
+        drawMonthAxis(ctx, card, X, y + chartH + S_SIZES.axisGap, w, S_SIZES);
+        y += chartH + axisH + sectionGap;
+
+        drawLabel(ctx, "Tokens by type", X, y, S_SIZES);
+        y += labelH + 18;
+        drawTokenBar(ctx, card.buckets, X, y, w, barH, 4, 4, 6);
+        y += barH + 24;
+        const drawnLeg = drawTokenLegendRows(ctx, legLayout, X, y, legLabelO, legValO, legItemGap, legRowGap);
+        y += drawnLeg.height;
+        if (rwLines.length > 0) {
+          y += 22;
+          rwLines.forEach(function (l) {
+            draw(ctx, l, X, y, rwO);
+            y += rwO.lineHeight;
+          });
+        }
+      }
+
       // ---------- the one renderer: preview and export share this canvas ----------
 
-      function renderCard(canvas, card, format) {
+      const RENDERERS = {
+        persona: { horizontal: drawHorizontal, story: drawStory },
+        numbers: { horizontal: drawNumbersHorizontal, story: drawNumbersStory },
+      };
+
+      function renderCard(canvas, card, view, format) {
         const f = FORMATS[format];
         canvas.width = f.width;
         canvas.height = f.height;
         canvas.dataset.format = format;
+        canvas.dataset.view = view;
         const ctx = canvas.getContext("2d");
         ctx.fillStyle = C.bg;
         ctx.fillRect(0, 0, f.width, f.height);
-        (format === "story" ? drawStory : drawHorizontal)(ctx, card);
+        RENDERERS[view][format](ctx, card);
       }
 
       // ---------- studio ----------
@@ -889,17 +1415,27 @@
       }
 
       function currentCard() {
+        if (state.view === "numbers") {
+          return buildNumbersCard(state.report, currentPersona(), state.hideUsd);
+        }
         return buildCard(state.report, currentPersona(), state.hideUsd, state.format);
       }
 
       function render() {
+        document.getElementById("btn-view-persona").setAttribute("aria-pressed", String(state.view === "persona"));
+        document.getElementById("btn-view-numbers").setAttribute("aria-pressed", String(state.view === "numbers"));
         document.getElementById("btn-horizontal").setAttribute("aria-pressed", String(state.format === "horizontal"));
         document.getElementById("btn-story").setAttribute("aria-pressed", String(state.format === "story"));
         document.getElementById("btn-hide-usd").setAttribute("aria-pressed", String(state.hideUsd));
         if (!state.report) return;
         const card = currentCard();
-        renderCard(canvas, card, state.format);
-        canvas.setAttribute("aria-label", card.persona.title + ": " + card.persona.line);
+        renderCard(canvas, card, state.view, state.format);
+        canvas.setAttribute(
+          "aria-label",
+          state.view === "numbers"
+            ? card.eyebrow + ": " + card.hero + " " + card.heroSubline
+            : card.persona.title + ": " + card.persona.line,
+        );
         renderAlternate();
         renderBreakdown();
       }
@@ -907,7 +1443,7 @@
       function renderAlternate() {
         const r = state.report;
         altLine.textContent = "";
-        if (!r.alternatePersona) return;
+        if (state.view !== "persona" || !r.alternatePersona) return;
         const other = state.showAlternate ? r.persona : r.alternatePersona;
         const link = document.createElement("button");
         link.type = "button";
@@ -924,7 +1460,7 @@
 
       function renderBreakdown() {
         const r = state.report;
-        if (!r) {
+        if (!r || state.view !== "persona") {
           breakdownEl.hidden = true;
           return;
         }
@@ -1039,15 +1575,37 @@
       }
 
       function exportName() {
-        return "agentyear-" + state.report.year + FORMATS[state.format].file + ".png";
+        const viewPart = state.view === "numbers" ? "-numbers" : "";
+        return "agentyear-" + state.report.year + viewPart + FORMATS[state.format].file + ".png";
       }
       function exportSize() {
         return canvas.width + "×" + canvas.height;
       }
 
-      function renderPrivacy() {
-        const card = currentCard();
-        const rows = [
+      function privacyRows(card) {
+        if (state.view === "numbers") {
+          const rows = [
+            ["Processed tokens", card.hero],
+            ["Summary", card.heroSubline],
+          ];
+          if (card.cacheInsight) rows.push(["Cache insight", card.cacheInsight]);
+          rows.push([
+            "By agent",
+            card.agents.map(function (a) {
+              return a.label + " " + a.tokensText + " (" + a.shareText + ")" + (a.costText ? " · " + a.costText : "");
+            }).join(", ") || "None",
+          ]);
+          if (card.costInsight) rows.push(["Cost insight", card.costInsight]);
+          rows.push(["Chart", "Weekly processed tokens"]);
+          rows.push([
+            "Tokens by type",
+            card.buckets.map(function (b) { return b.label + " " + b.tokensText; }).join(", ") || "None",
+          ]);
+          if (card.readWriteInsight) rows.push(["Read/write insight", card.readWriteInsight]);
+          rows.push(["Date span", card.span], ["Footer", card.coverage]);
+          return rows;
+        }
+        return [
           ["Persona", card.persona.title],
           ["Persona line", card.persona.line],
           ["Output tokens", card.hero],
@@ -1059,6 +1617,10 @@
           ["Date span", card.span],
           ["Footer", card.coverage],
         ]);
+      }
+
+      function renderPrivacy() {
+        const rows = privacyRows(currentCard());
         const body = document.getElementById("privacy-body");
         body.textContent = "";
         const intro = document.createElement("p");
@@ -1101,8 +1663,26 @@
         render();
       }
 
-      document.getElementById("btn-horizontal").addEventListener("click", function () { state.format = "horizontal"; render(); });
-      document.getElementById("btn-story").addEventListener("click", function () { state.format = "story"; render(); });
+      document.getElementById("btn-view-persona").addEventListener("click", function () {
+        state.view = "persona";
+        render();
+        if (dialog.open) renderPrivacy();
+      });
+      document.getElementById("btn-view-numbers").addEventListener("click", function () {
+        state.view = "numbers";
+        render();
+        if (dialog.open) renderPrivacy();
+      });
+      document.getElementById("btn-horizontal").addEventListener("click", function () {
+        state.format = "horizontal";
+        render();
+        if (dialog.open) renderPrivacy();
+      });
+      document.getElementById("btn-story").addEventListener("click", function () {
+        state.format = "story";
+        render();
+        if (dialog.open) renderPrivacy();
+      });
       document.getElementById("btn-hide-usd").addEventListener("click", function () {
         state.hideUsd = !state.hideUsd;
         render();
@@ -1139,7 +1719,9 @@
 
       document.getElementById("btn-share-x").addEventListener("click", function () {
         if (!state.report) return;
-        const intentUrl = buildXShareUrl(state.report, currentPersona());
+        const intentUrl = state.view === "numbers"
+          ? buildNumbersXShareUrl(state.report)
+          : buildXShareUrl(state.report, currentPersona());
         downloadPng(function (name) {
           toast("Downloaded " + name + " — attach it to your post on X", 8000);
         });

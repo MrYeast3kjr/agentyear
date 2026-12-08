@@ -9,7 +9,7 @@ const AGENTS = [
   { provider: "claude", models: ["claude-opus-5-5", "claude-sonnet-4-6"] },
   { provider: "codex", models: ["gpt-6.2-sol", "gpt-6-luna"] },
   { provider: "antigravity", models: ["gemini-4-neon", "gemini-4-argon"] },
-  { provider: "opencode", models: ["grok-4.7", "deepseek-v4.1-flash"] },
+  { provider: "opencode", models: ["deepseek-v4.1-flash", "grok-4.7"] },
 ];
 const NIGHT_HOURS = [22, 22, 22, 23, 23, 0, 1, 2, 3];
 const DAY_HOURS = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 18, 19, 19, 20, 20, 21, 21, 21];

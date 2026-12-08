@@ -17,6 +17,8 @@ const handles: StudioServerHandle[] = [];
 const builtTemplate = new URL("../../dist/studio/template.html", import.meta.url);
 const builtDetached = new URL("../../dist/studio/detached.js", import.meta.url);
 const builtServer = new URL("../../dist/studio/server.js", import.meta.url);
+const builtAggregate = new URL("../../dist/domain/aggregate.js", import.meta.url);
+const demoHistoryModule = new URL("../fixtures/demo-history.mjs", import.meta.url);
 
 afterEach(async () => {
   await Promise.all(handles.splice(0).map((handle) => handle.close()));
@@ -758,4 +760,121 @@ describe("studio loopback server E2E", () => {
     elementsById.get("btn-whats-on-card")!.click();
     expect(collectText(elementsById.get("privacy-body")!)).toContain("Days with 2+ agents · 60%");
   });
+
+  it.skipIf(!existsSync(builtAggregate))(
+    "renders the Numbers card in Horizontal and Story formats, respects Hide USD, and omits zero cache-write legends",
+    async () => {
+      const { createDemoReport } = (await import(demoHistoryModule.href)) as {
+        createDemoReport: () => RecapReport;
+      };
+      const report = createDemoReport();
+
+      const { elementsById, drawnCanvasStrings } = await runStudioPage(report);
+      const numbersBtn = elementsById.get("btn-view-numbers")!;
+      const storyBtn = elementsById.get("btn-story")!;
+      const hideUsdBtn = elementsById.get("btn-hide-usd")!;
+      const privacyBtn = elementsById.get("btn-whats-on-card")!;
+      const privacyBody = elementsById.get("privacy-body")!;
+
+      const assertNumbersCardDrawn = (strings: readonly string[]) => {
+        const joined = strings.join(" ");
+        expect(strings).toContain("YOUR 2026 IN NUMBERS");
+        expect(strings).toContain("1.35B");
+        expect(joined).toContain("96% of what your agents read came from cache.");
+        expect(joined).toContain("OpenCode handled 12% of the tokens for 3% of the bill.");
+        expect(joined).toContain("Read 35 tokens for every one written.");
+        for (const label of ["Claude Code", "Codex", "Antigravity", "OpenCode"]) {
+          expect(strings).toContain(label);
+        }
+        expect(strings).toContain("WEEKLY PROCESSED TOKENS");
+        expect(strings).toContain("TOKENS BY TYPE");
+        expect(strings).toContain("EST. USD");
+      };
+
+      // Switch to Numbers view (Horizontal).
+      drawnCanvasStrings.length = 0;
+      numbersBtn.click();
+      expect(elementsById.get("token-breakdown")!.hidden).toBe(true);
+      expect(elementsById.get("alt")!.textContent).toBe("");
+      assertNumbersCardDrawn(drawnCanvasStrings);
+
+      // "What's on this card" dialog lists the active Numbers card rows.
+      privacyBtn.click();
+      const privacyWithUsd = collectText(privacyBody);
+      expect(privacyWithUsd).toContain("Processed tokens1.35B");
+      expect(privacyWithUsd).toContain("96% of what your agents read came from cache.");
+      expect(privacyWithUsd).toContain("OpenCode handled 12% of the tokens for 3% of the bill.");
+      expect(privacyWithUsd).toContain("Weekly processed tokens");
+      expect(privacyWithUsd).toContain("Read 35 tokens for every one written.");
+
+      // Switch to Story format and verify the same content draws there too.
+      drawnCanvasStrings.length = 0;
+      storyBtn.click();
+      assertNumbersCardDrawn(drawnCanvasStrings);
+
+      // Hide USD removes every "$" string, the USD header, and insight 2.
+      drawnCanvasStrings.length = 0;
+      hideUsdBtn.click();
+      const hiddenUsdJoined = drawnCanvasStrings.join(" ");
+      expect(hiddenUsdJoined).not.toContain("$");
+      expect(drawnCanvasStrings).not.toContain("EST. USD");
+      expect(hiddenUsdJoined).not.toContain("of the bill.");
+      expect(hiddenUsdJoined).toContain("96% of what your agents read came from cache.");
+      expect(hiddenUsdJoined).toContain("Read 35 tokens for every one written.");
+      expect(collectText(privacyBody)).not.toContain("$");
+      expect(collectText(privacyBody)).not.toContain("of the bill.");
+
+      // Numbers X share URL includes processed tokens + cache hit rate, and drops cache clause when unavailable.
+      const handle = await startStudioServer({ report });
+      handles.push(handle);
+      const html = await (await fetch(`${handle.url}/`)).text();
+      const shareScript = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+        .map(([, code]) => code ?? "")
+        .find((code) => code.includes("function buildNumbersXShareUrl("));
+      expect(shareScript).toBeDefined();
+      const numbersShareUrl = new URL(
+        new Script(`${shareScript}\nbuildNumbersXShareUrl(report)`).runInNewContext({
+          URL,
+          report,
+        }) as string,
+      );
+      expect(numbersShareUrl.searchParams.get("text")).toBe(
+        "My 2026 with AI coding agents: 1.35B tokens processed, 96% read from cache. Get yours: npx agentyear",
+      );
+      const noReadShareUrl = new URL(
+        new Script(`${shareScript}\nbuildNumbersXShareUrl(report)`).runInNewContext({
+          URL,
+          report: {
+            ...report,
+            totalTokens: 25_000,
+            totals: {
+              uncachedInputTokens: 0,
+              cachedInputTokens: 0,
+              cacheCreationTokens: 0,
+              outputTokens: 25_000,
+              reasoningTokens: 0,
+            },
+          },
+        }) as string,
+      );
+      expect(noReadShareUrl.searchParams.get("text")).toBe(
+        "My 2026 with AI coding agents: 25.0K tokens processed. Get yours: npx agentyear",
+      );
+
+      // A report where no agent reports cache write must not draw a "Cache write" legend.
+      const noCacheWriteReport: RecapReport = {
+        ...report,
+        totals: {
+          ...report.totals,
+          cacheCreationTokens: 0,
+        },
+        totalTokens: report.totalTokens - report.totals.cacheCreationTokens,
+      };
+      const noCacheWrite = await runStudioPage(noCacheWriteReport);
+      noCacheWrite.drawnCanvasStrings.length = 0;
+      noCacheWrite.elementsById.get("btn-view-numbers")!.click();
+      expect(noCacheWrite.drawnCanvasStrings.join(" ")).not.toContain("Cache write");
+      expect(noCacheWrite.drawnCanvasStrings.join(" ")).toContain("Cache read");
+    },
+  );
 });
