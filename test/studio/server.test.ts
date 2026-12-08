@@ -117,8 +117,8 @@ describe("studio loopback server E2E", () => {
     expect(fonts).toBeDefined();
     const fontData = [...(fonts ?? "").matchAll(/"data":"([A-Za-z0-9+/=]+)"/g)];
     const families = new Set([...(fonts ?? "").matchAll(/"family":"([^"]+)"/g)].map(([, family]) => family));
-    expect(families).toEqual(new Set(["Schibsted Grotesk", "Martian Mono", "Big Shoulders Display"]));
-    expect(fontData).toHaveLength(7);
+    expect(families).toEqual(new Set(["Schibsted Grotesk", "Martian Mono", "Big Shoulders Display", "Geist", "Geist Mono", "Instrument Serif"]));
+    expect(fontData).toHaveLength(13);
     for (const [, base64] of fontData) {
       const bytes = Buffer.from(base64 ?? "", "base64");
       expect(bytes.subarray(0, 4).toString("ascii")).toBe("wOF2");
@@ -422,6 +422,7 @@ describe("studio loopback server E2E", () => {
     const html = await htmlRes.text();
 
     const drawnCanvasStrings: string[] = [];
+    const drawnTexts: { text: string; font: string }[] = [];
     const drawnRoundRects: { x: number; y: number; w: number; h: number; fillStyle: string }[] = [];
     const drawnFillRects: { x: number; w: number; h: number; fillStyle: string }[] = [];
     const openedUrls: string[] = [];
@@ -444,6 +445,13 @@ describe("studio loopback server E2E", () => {
       arc: () => {},
       fill: () => {},
       stroke: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      closePath: () => {},
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      rotate: () => {},
       measureText: (str: string) => ({
         width: str.length * 7,
         fontBoundingBoxAscent: 12,
@@ -451,6 +459,7 @@ describe("studio loopback server E2E", () => {
       }),
       fillText: (str: string) => {
         drawnCanvasStrings.push(String(str));
+        drawnTexts.push({ text: String(str), font: String(canvasCtx.font) });
       },
     };
 
@@ -576,7 +585,7 @@ describe("studio loopback server E2E", () => {
     await Promise.all(fetchPromises);
     await new Promise((resolve) => setTimeout(resolve, 25));
 
-    return { elementsById, drawnCanvasStrings, drawnRoundRects, drawnFillRects, openedUrls };
+    return { elementsById, drawnCanvasStrings, drawnTexts, drawnRoundRects, drawnFillRects, openedUrls };
   };
 
   it("draws the longest stretch duration on the card", async () => {
@@ -967,6 +976,146 @@ describe("studio loopback server E2E", () => {
       expect(noCacheWrite.drawnCanvasStrings.join(" ")).toContain("Cache read");
     },
   );
+
+  it("switches the persona card between the Poster, Receipt and Boring v0 themes", async () => {
+    const report = createSampleReport();
+    const page = await runStudioPage(report);
+    const title = report.persona.title;
+    const titleFont = () => page.drawnTexts.find((d) => d.text.toLowerCase() === title.toLowerCase())?.font ?? "";
+    const pressed = () => ["poster", "receipt", "boring-v0"].filter((id) => page.elementsById.get(`btn-theme-${id}`)!.getAttribute("aria-pressed") === "true");
+
+    expect(pressed()).toEqual(["poster"]);
+    expect(page.drawnCanvasStrings).toContain(title.toUpperCase());
+    expect(titleFont()).toContain("Big Shoulders Display");
+
+    page.drawnTexts.length = 0;
+    page.drawnCanvasStrings.length = 0;
+    page.elementsById.get("btn-theme-boring-v0")!.click();
+    expect(pressed()).toEqual(["boring-v0"]);
+    expect(page.drawnCanvasStrings).toContain(title);
+    expect(titleFont()).toContain("Instrument Serif");
+    expect(page.drawnTexts.some((d) => d.font.includes("Big Shoulders"))).toBe(false);
+
+    page.drawnTexts.length = 0;
+    page.elementsById.get("btn-theme-receipt")!.click();
+    expect(pressed()).toEqual(["receipt"]);
+    expect(page.drawnTexts.some((d) => d.font.includes("Instrument Serif"))).toBe(false);
+
+    // Numbers keeps its own look whatever theme was picked last.
+    page.elementsById.get("btn-theme-boring-v0")!.click();
+    page.drawnTexts.length = 0;
+    page.elementsById.get("btn-view-numbers")!.click();
+    expect(pressed()).toEqual([]);
+    expect(page.drawnTexts.some((d) => d.font.includes("Geist") || d.font.includes("Instrument Serif"))).toBe(false);
+  });
+
+  it("prints the Receipt theme for every evidence kind in both formats, and Hide USD drops every price line", async () => {
+    const base = createSampleReport();
+    const days = <T,>(n: number, f: (i: number) => T) => Array.from({ length: n }, (_, i) => f(i));
+    const evidences: RecapReport["persona"]["evidence"][] = [
+      { kind: "multi-agent-days", year: 2026, dailyAgentCounts: days(365, (i) => i % 3), lastDayIndex: 364 },
+      { kind: "hours", sessionsByHour: days(24, (h) => h), highlightHours: [22, 23] },
+      { kind: "streak-grid", year: 2026, dailyOutputTokens: days(365, (i) => (i % 2 ? 10 : null)), lastDayIndex: 364, streakStartIndex: 10, streakEndIndex: 40 },
+      { kind: "weekdays", activeDaysByWeekday: [1, 2, 3, 4, 5, 6, 7] },
+      { kind: "longest-sessions", durationsMs: [9e6, 5e6, 1e6], highlightAboveMs: 4e6 },
+      { kind: "sessions-per-day", activeDaysBySessionCount: [5, 4, 3, 2, 1, 1, 1, 9], highlightFrom: 8 },
+      { kind: "agent-models", provider: "claude", models: [{ model: "claude-sonnet-4-5", share: 1 }] },
+      { kind: "day-grid", year: 2026, dailyOutputTokens: days(365, (i) => (i % 5 ? 10 : null)), lastDayIndex: 364 },
+    ];
+    const titles: Record<(typeof evidences)[number]["kind"], string> = {
+      "multi-agent-days": "DAYS WITH 2+ AGENTS · 50%",
+      hours: "SESSIONS BY HOUR OF DAY",
+      "streak-grid": "EVERY DAY OF 2026 · LONGEST STREAK HIGHLIGHTED",
+      weekdays: "ACTIVE DAYS BY WEEKDAY",
+      "longest-sessions": "YOUR LONGEST SESSIONS",
+      "sessions-per-day": "ACTIVE DAYS BY SESSIONS PER DAY",
+      "agent-models": "MODELS INSIDE CLAUDE CODE",
+      "day-grid": "EVERY DAY OF 2026",
+    };
+    const barCounts: Record<string, number> = {
+      "multi-agent-days": 53, hours: 24, "streak-grid": 53, weekdays: 7, "longest-sessions": 3, "sessions-per-day": 8, "day-grid": 53,
+    };
+    for (const evidence of evidences) {
+      const page = await runStudioPage({ ...base, persona: { ...base.persona, evidence } });
+      const receipt = page.elementsById.get("btn-theme-receipt")!;
+      for (const format of ["btn-horizontal", "btn-story"]) {
+        page.elementsById.get(format)!.click();
+        page.drawnCanvasStrings.length = 0;
+        page.drawnFillRects.length = 0;
+        receipt.click();
+        expect(receipt.getAttribute("aria-pressed")).toBe("true");
+        expect(page.drawnCanvasStrings).toEqual(expect.arrayContaining(["AGENTYEAR", "CLAUDE CODE", "SUBTOTAL", "TOTAL", "SERVED BY"]));
+        expect(page.drawnCanvasStrings.some((s) => s.startsWith("$"))).toBe(true);
+        expect(page.drawnCanvasStrings).toContain(titles[evidence.kind]);
+        if (evidence.kind === "agent-models") expect(page.drawnCanvasStrings).toContain("claude-sonnet-4-5");
+        else if (format === "btn-story") {
+          expect(page.drawnFillRects.filter((r) => r.fillStyle === "#cdc7b9")).toHaveLength(barCounts[evidence.kind]!);
+        }
+      }
+    }
+
+    const sixAgents = (["claude", "codex", "opencode", "antigravity", "grok-build", "grok-bot"] as const).map((provider, i) => ({
+      ...base.providers[0]!,
+      provider,
+      totalTokens: 9e8 / (i + 1),
+      costUsd: 1234.567 / (i + 1),
+      cacheSavingsUsd: 345.678 / (i + 1),
+    }));
+    const six = await runStudioPage({
+      ...base,
+      providers: sixAgents,
+      costUsd: sixAgents.reduce((sum, p) => sum + p.costUsd, 0),
+      cacheSavingsUsd: sixAgents.reduce((sum, p) => sum + p.cacheSavingsUsd, 0),
+    });
+    six.drawnCanvasStrings.length = 0;
+    six.elementsById.get("btn-theme-receipt")!.click();
+    const cents = (str: string) => Math.round(Number(str.replace(/[$,]/g, "")) * 100);
+    const printed = six.drawnCanvasStrings;
+    expect(printed).toEqual(expect.arrayContaining(["CLAUDE CODE", "CODEX", "OPENCODE", "ANTIGRAVITY", "GROK BUILD", "GROK BOT"]));
+    const prices = printed.filter((str) => /^\$[\d,]+\.\d\d$/.test(str)).map(cents);
+    const [subtotal, discount, total] = [prices[6]!, -cents(printed.find((str) => str.startsWith("-$"))!.slice(1)), prices[7]!];
+    expect(prices.slice(0, 6).reduce((a, b) => a + b, 0)).toBe(subtotal);
+    expect(subtotal + discount).toBe(total);
+    expect(total).toBe(Math.round(sixAgents.reduce((sum, p) => sum + p.costUsd, 0) * 100));
+
+    const halfCent = await runStudioPage({
+      ...base,
+      providers: [
+        { ...base.providers[0]!, provider: "claude", totalTokens: 2000, costUsd: 0.145, cacheSavingsUsd: 1.035 },
+        { ...base.providers[0]!, provider: "codex", totalTokens: 1000, costUsd: 0, cacheSavingsUsd: 0 },
+      ],
+      costUsd: 0.145,
+      cacheSavingsUsd: 1.035,
+    });
+    halfCent.drawnCanvasStrings.length = 0;
+    halfCent.elementsById.get("btn-theme-receipt")!.click();
+    const hc = halfCent.drawnCanvasStrings;
+    const [claudeLine, codexLine, hcSubtotal, hcTotal] = hc.filter((str) => /^\$\d+\.\d\d$/.test(str)).map(cents);
+    expect(codexLine).toBe(0);
+    expect(hcTotal).toBe(15);
+    expect(hc).toContain("-$1.03");
+    expect(claudeLine! + codexLine!).toBe(hcSubtotal);
+    expect(hcSubtotal! - cents(hc.find((str) => str.startsWith("-$"))!.slice(1))).toBe(hcTotal);
+
+    const page = await runStudioPage(base);
+    page.elementsById.get("btn-theme-receipt")!.click();
+    page.elementsById.get("btn-story")!.click();
+    page.drawnCanvasStrings.length = 0;
+    page.elementsById.get("btn-hide-usd")!.click();
+    expect(page.drawnCanvasStrings).toContain("TOTAL TOKENS");
+    expect(page.drawnCanvasStrings).not.toContain("SUBTOTAL");
+    expect(page.drawnCanvasStrings).not.toContain("USD");
+    expect(page.drawnCanvasStrings.filter((s) => s.includes("$"))).toEqual([]);
+
+    page.elementsById.get("btn-whats-on-card")!.click();
+    const privacy = collectText(page.elementsById.get("privacy-body")!);
+    expect(privacy).toContain("Line items");
+    expect(privacy).not.toContain("$");
+
+    page.elementsById.get("btn-view-numbers")!.click();
+    expect(page.elementsById.get("btn-theme-receipt")!.disabled).toBe(true);
+    expect(page.elementsById.get("btn-theme-receipt")!.getAttribute("aria-pressed")).toBe("false");
+  });
 
   it("renders Grok Build and Grok Bot labels and distinct colors in the studio", async () => {
     const grokReport = aggregateRecap({

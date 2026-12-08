@@ -43,6 +43,18 @@ agentyear reads the session history your agents already keep on disk, prints a s
 
 You also get a persona for your year, picked from how you actually worked: Multi-Agent Conductor, Night Owl, Early Bird, Relentless Shipper, Weekend Warrior, Marathoner, Sprinter, Loyalist or Daily Builder. Each one comes with the number that earned it.
 
+## Themes
+
+Pick a look in the studio before you export:
+
+- **Poster**: the default card above.
+- **Receipt**: your year printed on thermal paper. One line item per agent, the cache savings as a discount, and your persona as the cashier stamp.
+- **Boring v0**: the launch look, kept for nostalgia.
+
+<p align="center">
+  <img alt="The agentyear Receipt theme: per-agent line items, a cache discount, the total, and a Multi-Agent Conductor stamp, generated from sample data" src="docs/assets/card-receipt.png" width="360">
+</p>
+
 ## Keep next year's history
 
 Claude Code deletes transcripts after 30 days by default, so a December recap only sees your last month. Run this once in a terminal:
