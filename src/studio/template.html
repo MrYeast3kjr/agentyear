@@ -375,7 +375,8 @@
           }
         }
 
-        const weekCount = 53;
+        // The last week absorbs Dec 31 (and Dec 30 in leap years) so the year never ends on a one-day sliver.
+        const weekCount = 52;
         const weeks = [];
         for (let w = 0; w < weekCount; w += 1) {
           weeks.push({ total: 0, segments: [] });
@@ -383,8 +384,7 @@
         agents.forEach(function (a) {
           const byWeek = new Array(weekCount).fill(0);
           a.dailyTokens.forEach(function (v, dayIdx) {
-            const w = Math.floor(dayIdx / 7);
-            if (w >= 0 && w < weekCount) byWeek[w] += num(v);
+            byWeek[Math.min(weekCount - 1, Math.floor(dayIdx / 7))] += num(v);
           });
           for (let w = 0; w < weekCount; w += 1) {
             if (byWeek[w] > 0) {
