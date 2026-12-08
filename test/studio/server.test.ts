@@ -17,6 +17,8 @@ const handles: StudioServerHandle[] = [];
 const builtTemplate = new URL("../../dist/studio/template.html", import.meta.url);
 const builtDetached = new URL("../../dist/studio/detached.js", import.meta.url);
 const builtServer = new URL("../../dist/studio/server.js", import.meta.url);
+const builtAggregate = new URL("../../dist/domain/aggregate.js", import.meta.url);
+const demoHistoryModule = new URL("../fixtures/demo-history.mjs", import.meta.url);
 
 afterEach(async () => {
   await Promise.all(handles.splice(0).map((handle) => handle.close()));
@@ -419,6 +421,8 @@ describe("studio loopback server E2E", () => {
 
     const drawnCanvasStrings: string[] = [];
     const drawnRoundRects: { x: number; y: number; w: number; h: number; fillStyle: string }[] = [];
+    const drawnFillRects: { x: number; w: number; h: number; fillStyle: string }[] = [];
+    const openedUrls: string[] = [];
     const canvasCtx: Record<string, unknown> = {
       fillStyle: "",
       strokeStyle: "",
@@ -428,7 +432,9 @@ describe("studio loopback server E2E", () => {
       textBaseline: "alphabetic",
       lineWidth: 1,
       lineCap: "butt",
-      fillRect: () => {},
+      fillRect: (x: number, _y: number, w: number, h: number) => {
+        drawnFillRects.push({ x, w, h, fillStyle: String(canvasCtx.fillStyle) });
+      },
       beginPath: () => {},
       roundRect: (x: number, y: number, w: number, h: number) => {
         drawnRoundRects.push({ x, y, w, h, fillStyle: String(canvasCtx.fillStyle) });
@@ -516,7 +522,7 @@ describe("studio loopback server E2E", () => {
           }
           return null;
         },
-        ...(tagName.toLowerCase() === "canvas" ? { getContext: () => canvasCtx } : {}),
+        ...(tagName.toLowerCase() === "canvas" ? { getContext: () => canvasCtx, toBlob: () => {} } : {}),
       };
       if (id) elementsById.set(id, el);
       return el;
@@ -551,6 +557,11 @@ describe("studio loopback server E2E", () => {
       setTimeout,
       clearTimeout,
       navigator: {},
+      window: {
+        open: (url: string) => {
+          openedUrls.push(url);
+        },
+      },
     };
 
     const scripts = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map(
@@ -563,7 +574,7 @@ describe("studio loopback server E2E", () => {
     await Promise.all(fetchPromises);
     await new Promise((resolve) => setTimeout(resolve, 25));
 
-    return { elementsById, drawnCanvasStrings, drawnRoundRects };
+    return { elementsById, drawnCanvasStrings, drawnRoundRects, drawnFillRects, openedUrls };
   };
 
   it("renders token breakdown below the card preview, respects Hide USD, and never double-counts reasoning", async () => {
@@ -758,4 +769,128 @@ describe("studio loopback server E2E", () => {
     elementsById.get("btn-whats-on-card")!.click();
     expect(collectText(elementsById.get("privacy-body")!)).toContain("Days with 2+ agents · 60%");
   });
+
+  it.skipIf(!existsSync(builtAggregate))(
+    "renders the Numbers card in Horizontal and Story formats, respects Hide USD, and omits zero cache-write legends",
+    async () => {
+      const { createDemoReport } = (await import(demoHistoryModule.href)) as {
+        createDemoReport: () => RecapReport;
+      };
+      const report = createDemoReport();
+
+      const { elementsById, drawnCanvasStrings, drawnFillRects, openedUrls } = await runStudioPage(report);
+      const numbersBtn = elementsById.get("btn-view-numbers")!;
+      const storyBtn = elementsById.get("btn-story")!;
+      const hideUsdBtn = elementsById.get("btn-hide-usd")!;
+      const privacyBtn = elementsById.get("btn-whats-on-card")!;
+      const privacyBody = elementsById.get("privacy-body")!;
+      const agentColors = { "Claude Code": "#d4a27f", Codex: "#e9e7e1", Antigravity: "#a397d6", OpenCode: "#86a9b8" };
+
+      const assertNumbersCardDrawn = (strings: readonly string[]) => {
+        const joined = strings.join(" ");
+        expect(strings).toContain("YOUR 2026 IN NUMBERS");
+        expect(strings).toContain("1.35B");
+        expect(joined).toContain("96% of what your agents read came from cache.");
+        expect(joined).toContain("OpenCode handled 12% of the tokens for 3% of the bill.");
+        expect(joined).toContain("Read 35 tokens for every one written.");
+        for (const label of Object.keys(agentColors)) {
+          expect(strings).toContain(label);
+        }
+        expect(strings).toContain("WEEKLY PROCESSED TOKENS");
+        expect(strings).toContain("TOKENS BY TYPE");
+        expect(strings).toContain("EST. USD");
+      };
+      const weeklyBarXs = (color: string) =>
+        drawnFillRects.filter((r) => r.fillStyle === color && r.h > 0 && r.w < 40).map((r) => r.x);
+
+      drawnCanvasStrings.length = 0;
+      drawnFillRects.length = 0;
+      numbersBtn.click();
+      expect(elementsById.get("token-breakdown")!.hidden).toBe(true);
+      expect(elementsById.get("alt")!.textContent).toBe("");
+      assertNumbersCardDrawn(drawnCanvasStrings);
+      // The demo is active through Dec 31, so every agent stacks into the first and the final weekly bar.
+      for (const color of Object.values(agentColors)) {
+        const xs = weeklyBarXs(color);
+        expect(Math.min(...xs)).toBeLessThan(70);
+        expect(Math.max(...xs)).toBeGreaterThan(720);
+        expect(new Set(xs).size).toBeGreaterThanOrEqual(45);
+        expect(new Set(xs).size).toBeLessThanOrEqual(52);
+      }
+
+      privacyBtn.click();
+      const privacyWithUsd = collectText(privacyBody);
+      expect(privacyWithUsd).toContain("Processed tokens1.35B");
+      expect(privacyWithUsd).toContain("96% of what your agents read came from cache.");
+      expect(privacyWithUsd).toContain("OpenCode handled 12% of the tokens for 3% of the bill.");
+      expect(privacyWithUsd).toMatch(/OpenCode 158M \(12%, [\d,]+ sessions\)/);
+      expect(privacyWithUsd).toContain("Weekly processed tokens");
+      expect(privacyWithUsd).toContain("Read 35 tokens for every one written.");
+
+      elementsById.get("btn-share-x")!.click();
+      expect(new URL(openedUrls.at(-1)!).searchParams.get("text")).toBe(
+        "My 2026 with AI coding agents: 1.35B tokens processed, 96% read from cache. Get yours: npx agentyear",
+      );
+
+      drawnCanvasStrings.length = 0;
+      storyBtn.click();
+      assertNumbersCardDrawn(drawnCanvasStrings);
+
+      drawnCanvasStrings.length = 0;
+      hideUsdBtn.click();
+      const hiddenUsdJoined = drawnCanvasStrings.join(" ");
+      expect(hiddenUsdJoined).not.toContain("$");
+      expect(drawnCanvasStrings).not.toContain("EST. USD");
+      expect(hiddenUsdJoined).not.toContain("of the bill.");
+      expect(hiddenUsdJoined).toContain("96% of what your agents read came from cache.");
+      expect(hiddenUsdJoined).toContain("Read 35 tokens for every one written.");
+      expect(collectText(privacyBody)).not.toContain("$");
+      expect(collectText(privacyBody)).not.toContain("of the bill.");
+
+      // An agent with unpriced sessions would look cheaper than it is, so it is never credited.
+      const partlyUnpriced = await runStudioPage({
+        ...report,
+        providers: report.providers.map((p) =>
+          p.provider === "opencode" ? { ...p, unpricedSessionCount: 3 } : p,
+        ),
+      });
+      partlyUnpriced.drawnCanvasStrings.length = 0;
+      partlyUnpriced.elementsById.get("btn-view-numbers")!.click();
+      expect(partlyUnpriced.drawnCanvasStrings.join(" ")).not.toContain("OpenCode handled");
+
+      // Output above input never reads as "Read 0 tokens".
+      const outputHeavy = await runStudioPage({
+        ...report,
+        totalTokens: 25_010,
+        totals: {
+          uncachedInputTokens: 10,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 25_000,
+          reasoningTokens: 0,
+        },
+      });
+      outputHeavy.elementsById.get("btn-view-numbers")!.click();
+      expect(outputHeavy.drawnCanvasStrings.join(" ")).not.toContain("for every one written");
+      outputHeavy.elementsById.get("btn-share-x")!.click();
+      expect(new URL(outputHeavy.openedUrls.at(-1)!).searchParams.get("text")).toBe(
+        "My 2026 with AI coding agents: 25.0K tokens processed, 0% read from cache. Get yours: npx agentyear",
+      );
+
+      // A report where no agent reports cache write must not draw a "Cache write" legend.
+      const noCacheWriteReport: RecapReport = {
+        ...report,
+        totals: {
+          ...report.totals,
+          cacheCreationTokens: 0,
+        },
+        totalTokens: report.totalTokens - report.totals.cacheCreationTokens,
+      };
+      const noCacheWrite = await runStudioPage(noCacheWriteReport);
+      noCacheWrite.drawnCanvasStrings.length = 0;
+      noCacheWrite.elementsById.get("btn-view-numbers")!.click();
+      expect(noCacheWrite.drawnCanvasStrings.join(" ")).not.toContain("Cache write");
+      expect(noCacheWrite.drawnCanvasStrings.join(" ")).toContain("Cache read");
+    },
+  );
 });

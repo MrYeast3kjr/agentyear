@@ -184,7 +184,9 @@ interface ModelAccumulator {
 
 interface ProviderAccumulator {
   tokens: NormalizedTokens;
+  dailyTokens: number[];
   sessionCount: number;
+  unpricedSessionCount: number;
   costUsd: number;
   hasCost: boolean;
   cacheSavingsUsd: number;
@@ -268,6 +270,10 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
 
   const monthlyTokens = new Array<number>(12).fill(0);
   const monthlyOutputTokens = new Array<number>(12).fill(0);
+  const yearStartMs = Date.UTC(options.year, 0, 1);
+  const daysInYear = Math.round(
+    (Date.UTC(options.year + 1, 0, 1) - yearStartMs) / MS_PER_DAY,
+  );
   const dayBuckets = new Map<string, DayAccumulator>();
   const activityHourWeights = new Array<number>(24).fill(0);
   const startHourCounts = new Array<number>(24).fill(0);
@@ -398,7 +404,9 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     if (!providerAcc) {
       providerAcc = {
         tokens: EMPTY_TOKENS,
+        dailyTokens: new Array<number>(daysInYear).fill(0),
         sessionCount: 0,
+        unpricedSessionCount: 0,
         costUsd: 0,
         hasCost: false,
         cacheSavingsUsd: 0,
@@ -411,12 +419,22 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     }
 
     providerAcc.tokens = sumTokens(providerAcc.tokens, session.totals);
+    const sessionDayMs = parseUtcDayMs(session.localDay);
+    if (sessionDayMs !== null) {
+      const dayIndex = Math.round((sessionDayMs - yearStartMs) / MS_PER_DAY);
+      if (dayIndex >= 0 && dayIndex < daysInYear) {
+        providerAcc.dailyTokens[dayIndex] =
+          (providerAcc.dailyTokens[dayIndex] ?? 0) + sessionTotalTokens;
+      }
+    }
     providerAcc.sessionCount += 1;
     for (const source of session.sources) providerAcc.sources.add(source);
 
     if (session.costUsd !== null && Number.isFinite(session.costUsd)) {
       providerAcc.costUsd += session.costUsd;
       providerAcc.hasCost = true;
+    } else {
+      providerAcc.unpricedSessionCount += 1;
     }
     if (
       session.cacheSavingsUsd !== null &&
@@ -592,8 +610,10 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         provider,
         tokens: acc.tokens,
         totalTokens: providerTotalTokens,
+        dailyTokens: acc.dailyTokens,
         share: outputShare(acc.tokens.outputTokens),
         sessionCount: acc.sessionCount,
+        unpricedSessionCount: acc.unpricedSessionCount,
         costUsd: acc.hasCost ? acc.costUsd : null,
         cacheSavingsUsd: acc.hasCacheSavings ? acc.cacheSavingsUsd : null,
         coverage: providerCoverage,

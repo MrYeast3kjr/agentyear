@@ -846,4 +846,87 @@ describe("aggregateRecap", () => {
     expect(report.coverage.find((c) => c.provider === "antigravity")).toBeUndefined();
     expect(report.hasPartialCoverage).toBe(true);
   });
+
+  it("accumulates processed dailyTokens per provider on the right day index without double-counting reasoning", () => {
+    const report = aggregateRecap({
+      year: 2026,
+      hostTimeZone: "UTC",
+      sessions: [
+        makeSession({
+          provider: "claude",
+          sessionId: "c-jan1",
+          localDay: "2026-01-01",
+          totals: makeTokens({
+            uncachedInputTokens: 1_000,
+            cachedInputTokens: 4_000,
+            cacheCreationTokens: 500,
+            outputTokens: 600,
+            reasoningTokens: 200,
+          }),
+        }),
+        makeSession({
+          provider: "claude",
+          sessionId: "c-jan1-b",
+          localDay: "2026-01-01",
+          totals: makeTokens({
+            uncachedInputTokens: 200,
+            cachedInputTokens: 300,
+            outputTokens: 100,
+            reasoningTokens: 50,
+          }),
+        }),
+        makeSession({
+          provider: "claude",
+          sessionId: "c-dec31",
+          localDay: "2026-12-31",
+          totals: makeTokens({
+            uncachedInputTokens: 300,
+            outputTokens: 200,
+          }),
+        }),
+        makeSession({
+          provider: "codex",
+          sessionId: "x-mar1",
+          localDay: "2026-03-01",
+          totals: makeTokens({
+            uncachedInputTokens: 500,
+            cachedInputTokens: 2_000,
+            outputTokens: 400,
+            reasoningTokens: 150,
+          }),
+        }),
+      ],
+    });
+
+    const claude = report.providers.find((p) => p.provider === "claude")!;
+    const codex = report.providers.find((p) => p.provider === "codex")!;
+
+    expect(claude.dailyTokens).toHaveLength(365);
+    expect(claude.dailyTokens[0]).toBe(6_700); // 6,100 + 600 (reasoning not added)
+    expect(claude.dailyTokens[1]).toBe(0);
+    expect(claude.dailyTokens[364]).toBe(500);
+    expect(claude.dailyTokens.reduce((sum, n) => sum + n, 0)).toBe(claude.totalTokens);
+
+    expect(codex.dailyTokens).toHaveLength(365);
+    expect(codex.dailyTokens[59]).toBe(2_900); // Jan (31) + Feb (28) = 59
+    expect(codex.dailyTokens.reduce((sum, n) => sum + n, 0)).toBe(codex.totalTokens);
+
+    // Leap year produces 366 entries and places Dec 31 at index 365.
+    const leapReport = aggregateRecap({
+      year: 2024,
+      hostTimeZone: "UTC",
+      sessions: [
+        makeSession({
+          provider: "claude",
+          sessionId: "c-leap",
+          localDay: "2024-12-31",
+          totals: makeTokens({ uncachedInputTokens: 100, outputTokens: 50 }),
+        }),
+      ],
+    });
+    const leapClaude = leapReport.providers[0]!;
+    expect(leapClaude.dailyTokens).toHaveLength(366);
+    expect(leapClaude.dailyTokens[365]).toBe(150);
+    expect(leapClaude.dailyTokens.reduce((sum, n) => sum + n, 0)).toBe(leapClaude.totalTokens);
+  });
 });
