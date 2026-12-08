@@ -12,6 +12,7 @@ const fonts = path.join(root, "node_modules", "@fontsource");
 const files = [
   ["site/index.html", "index.html"],
   ["docs/assets/card.png", "card.png"],
+  ["docs/assets/card-numbers.png", "card-numbers.png"],
   ["site/cards/sprinter.png", "cards/sprinter.png"],
   [path.join(fonts, "geist-sans/files/geist-sans-latin-400-normal.woff2"), "fonts/geist-400.woff2"],
   [path.join(fonts, "geist-sans/files/geist-sans-latin-500-normal.woff2"), "fonts/geist-500.woff2"],

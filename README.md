@@ -25,6 +25,10 @@
   <img alt="An agentyear recap card for the Multi-Agent Conductor persona, generated from sample data" src="docs/assets/card.png" width="800">
 </p>
 
+<p align="center">
+  <img alt="An agentyear Numbers recap card showing processed tokens, per-agent totals, weekly activity, and token breakdown, generated from sample data" src="docs/assets/card-numbers.png" width="800">
+</p>
+
 ## Get your recap
 
 Ask your agent (Claude Code, Codex, OpenCode…): `run npx agentyear`. It runs locally and opens the studio in your browser. Or run it in a terminal:

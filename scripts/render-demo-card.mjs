@@ -26,11 +26,16 @@ try {
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort()
   );
   await page.goto(origin);
-  const save = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download PNG" }).click();
-  const download = await save;
   await mkdir(new URL("../docs/assets/", import.meta.url), { recursive: true });
-  await download.saveAs(fileURLToPath(new URL("../docs/assets/card.png", import.meta.url)));
+  async function saveCard(filename) {
+    const save = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download PNG" }).click();
+    const download = await save;
+    await download.saveAs(fileURLToPath(new URL(`../docs/assets/${filename}`, import.meta.url)));
+  }
+  await saveCard("card.png");
+  await page.getByRole("button", { name: "Numbers" }).click();
+  await saveCard("card-numbers.png");
 } finally {
   await Promise.all([browser.close(), studio?.close()]);
 }
