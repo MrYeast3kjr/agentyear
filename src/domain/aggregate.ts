@@ -186,6 +186,7 @@ interface ProviderAccumulator {
   tokens: NormalizedTokens;
   dailyTokens: number[];
   sessionCount: number;
+  unpricedSessionCount: number;
   costUsd: number;
   hasCost: boolean;
   cacheSavingsUsd: number;
@@ -405,6 +406,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         tokens: EMPTY_TOKENS,
         dailyTokens: new Array<number>(daysInYear).fill(0),
         sessionCount: 0,
+        unpricedSessionCount: 0,
         costUsd: 0,
         hasCost: false,
         cacheSavingsUsd: 0,
@@ -431,6 +433,8 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
     if (session.costUsd !== null && Number.isFinite(session.costUsd)) {
       providerAcc.costUsd += session.costUsd;
       providerAcc.hasCost = true;
+    } else {
+      providerAcc.unpricedSessionCount += 1;
     }
     if (
       session.cacheSavingsUsd !== null &&
@@ -609,6 +613,7 @@ export function aggregateRecap(options: AggregateRecapOptions): RecapReport {
         dailyTokens: acc.dailyTokens,
         share: outputShare(acc.tokens.outputTokens),
         sessionCount: acc.sessionCount,
+        unpricedSessionCount: acc.unpricedSessionCount,
         costUsd: acc.hasCost ? acc.costUsd : null,
         cacheSavingsUsd: acc.hasCacheSavings ? acc.cacheSavingsUsd : null,
         coverage: providerCoverage,

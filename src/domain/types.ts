@@ -115,6 +115,8 @@ export interface ProviderSummary {
   /** Fraction of the report's output tokens. */
   readonly share: number;
   readonly sessionCount: number;
+  /** Sessions whose cost is unknown, so `costUsd` understates this provider. */
+  readonly unpricedSessionCount: number;
   readonly costUsd: number | null;
   readonly cacheSavingsUsd: number | null;
   readonly coverage: ProviderCoverage;

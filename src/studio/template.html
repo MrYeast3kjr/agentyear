@@ -349,6 +349,7 @@
             share: share,
             shareText: fmtPct(share),
             costUsd: costUsd,
+            fullyPriced: costUsd !== null && num(p.unpricedSessionCount) === 0,
             costText: hideUsd ? null : (fmtUsd(costUsd) ?? "—"),
             dailyTokens: Array.isArray(p.dailyTokens) ? p.dailyTokens : [],
           };
@@ -360,7 +361,8 @@
           const totalCost = priced.reduce(function (sum, a) { return sum + a.costUsd; }, 0);
           if (priced.length >= 2 && totalCost > 0) {
             let best = null;
-            priced.forEach(function (a) {
+            // An agent with unpriced sessions would look cheaper than it is, so it can never be the one credited.
+            priced.filter(function (a) { return a.fullyPriced; }).forEach(function (a) {
               const costShare = a.costUsd / totalCost;
               const ratio = costShare / a.share;
               if (!best || ratio < best.ratio) {
@@ -407,8 +409,9 @@
         }).filter(function (b) { return b.tokens > 0; });
 
         let readWriteInsight = null;
-        if (output > 0) {
-          const n = Math.round(inputTotal / output);
+        const readsPerWrite = output > 0 ? Math.round(inputTotal / output) : 0;
+        if (readsPerWrite >= 1) {
+          const n = readsPerWrite;
           readWriteInsight = "Read " + fmtCount(n) + (n === 1 ? " token" : " tokens") + " for every one written.";
         }
 
@@ -1592,7 +1595,7 @@
           rows.push([
             "By agent",
             card.agents.map(function (a) {
-              return a.label + " " + a.tokensText + " (" + a.shareText + ")" + (a.costText ? " · " + a.costText : "");
+              return a.label + " " + a.tokensText + " (" + a.shareText + ", " + a.sessionsText + ")" + (a.costText ? " · " + a.costText : "");
             }).join(", ") || "None",
           ]);
           if (card.costInsight) rows.push(["Cost insight", card.costInsight]);
