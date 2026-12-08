@@ -110,6 +110,8 @@ export interface ProviderSummary {
   readonly provider: ProviderId;
   readonly tokens: NormalizedTokens;
   readonly totalTokens: number;
+  /** Processed tokens per local day of the recap year. Index 0 = Jan 1. */
+  readonly dailyTokens: readonly number[];
   /** Fraction of the report's output tokens. */
   readonly share: number;
   readonly sessionCount: number;
