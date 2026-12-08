@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { formatLocalDay, normalizeTokens } from "../domain/normalize.js";
 import { sumTokens, totalTokenCount } from "../domain/tokens.js";
@@ -18,11 +18,25 @@ import { detectAdapterRoots } from "./locations.js";
 import {
   buildSessionRecord,
   deriveProviderCoverage,
+  findVersionedFiles,
   isWithinWindow,
+  type VersionedFile,
 } from "./shared.js";
+import {
+  CURSOR_ACCOUNT_PROVIDER_IDS,
+  scanT3CursorAccountCache,
+} from "./t3CursorAccount.js";
 
 const CACHE_FILENAME_PATTERN = /^usage-scan-cache-v(\d+)\.json$/;
-const PROVIDER_ID_SET: ReadonlySet<string> = new Set(PROVIDER_IDS);
+const CURSOR_ACCOUNT_PROVIDER_SET: ReadonlySet<string> = new Set(
+  CURSOR_ACCOUNT_PROVIDER_IDS,
+);
+const SCAN_CACHE_PROVIDER_IDS: readonly ProviderId[] = PROVIDER_IDS.filter(
+  (provider) => !CURSOR_ACCOUNT_PROVIDER_SET.has(provider),
+);
+const SCAN_CACHE_PROVIDER_SET: ReadonlySet<string> = new Set(
+  SCAN_CACHE_PROVIDER_IDS,
+);
 
 interface ParsedRow {
   readonly tsMs: number;
@@ -40,16 +54,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isProviderId(value: string): value is ProviderId {
-  return PROVIDER_ID_SET.has(value);
-}
-
-function parseCacheVersion(fileName: string): number | null {
-  const match = CACHE_FILENAME_PATTERN.exec(fileName);
-  if (!match?.[1]) {
-    return null;
-  }
-  const version = Number.parseInt(match[1], 10);
-  return Number.isSafeInteger(version) ? version : null;
+  return SCAN_CACHE_PROVIDER_SET.has(value);
 }
 
 function parseOptionalTokenNumber(value: unknown): number | null {
@@ -80,81 +85,18 @@ function shouldReplaceDedupedRow(
 async function resolveCacheFiles(
   roots: readonly string[],
 ): Promise<readonly string[]> {
-  const selected: string[] = [];
-  const seen = new Set<string>();
-
-  const addUnique = (filePath: string): void => {
-    const resolved = path.resolve(filePath);
-    if (!seen.has(resolved)) {
-      seen.add(resolved);
-      selected.push(filePath);
-    }
-  };
-
-  for (const root of roots) {
-    let rootStat;
-    try {
-      rootStat = await stat(root);
-    } catch {
-      continue;
-    }
-
-    if (rootStat.isFile()) {
-      if (parseCacheVersion(path.basename(root)) !== null) {
-        addUnique(root);
-      }
-      continue;
-    }
-
-    if (!rootStat.isDirectory()) {
-      continue;
-    }
-
-    let entries;
-    try {
-      entries = await readdir(root, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    let best:
-      | { readonly version: number; readonly name: string; readonly filePath: string }
-      | null = null;
-
-    for (const entry of entries) {
-      const version = parseCacheVersion(entry.name);
-      if (version === null) {
-        continue;
-      }
-
-      const fullPath = path.join(root, entry.name);
-      let isFile = entry.isFile();
-      if (!isFile && entry.isSymbolicLink()) {
-        try {
-          isFile = (await stat(fullPath)).isFile();
-        } catch {
-          isFile = false;
-        }
-      }
-      if (!isFile) {
-        continue;
-      }
-
-      if (
-        best === null ||
-        version > best.version ||
-        (version === best.version && entry.name > best.name)
-      ) {
-        best = { version, name: entry.name, filePath: fullPath };
-      }
-    }
-
-    if (best !== null) {
-      addUnique(best.filePath);
+  const bestByRoot = new Map<string, VersionedFile>();
+  for (const file of await findVersionedFiles(roots, CACHE_FILENAME_PATTERN)) {
+    const best = bestByRoot.get(file.root);
+    if (
+      best === undefined ||
+      file.version > best.version ||
+      (file.version === best.version && file.name > best.name)
+    ) {
+      bestByRoot.set(file.root, file);
     }
   }
-
-  return selected;
+  return [...bestByRoot.values()].map((file) => file.filePath);
 }
 
 function getOrCreateSession(
@@ -389,7 +331,7 @@ export const t3CacheAdapter: ProviderAdapter = {
 
     const sessionRecords: NormalizedSessionRecord[] = [];
 
-    for (const provider of PROVIDER_IDS) {
+    for (const provider of SCAN_CACHE_PROVIDER_IDS) {
       const providerSessions = byProvider.get(provider);
       if (!providerSessions) {
         continue;
@@ -454,18 +396,8 @@ export const t3CacheAdapter: ProviderAdapter = {
       }
     }
 
-    sessionRecords.sort((a, b) => {
-      if (a.startedAtUtc !== b.startedAtUtc) {
-        return a.startedAtUtc < b.startedAtUtc ? -1 : 1;
-      }
-      if (a.provider !== b.provider) {
-        return a.provider < b.provider ? -1 : 1;
-      }
-      return a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0;
-    });
-
     const coverage: ProviderCoverage[] = [];
-    for (const provider of PROVIDER_IDS) {
+    for (const provider of SCAN_CACHE_PROVIDER_IDS) {
       const hasSessions = sessionRecords.some((s) => s.provider === provider);
       const coveredSinceMs = providerCoveredSince.get(provider);
 
@@ -504,10 +436,22 @@ export const t3CacheAdapter: ProviderAdapter = {
       );
     }
 
+    const cursorAccount = await scanT3CursorAccountCache(options);
+    const allSessions = [...sessionRecords, ...cursorAccount.sessions];
+    allSessions.sort((a, b) => {
+      if (a.startedAtUtc !== b.startedAtUtc) {
+        return a.startedAtUtc < b.startedAtUtc ? -1 : 1;
+      }
+      if (a.provider !== b.provider) {
+        return a.provider < b.provider ? -1 : 1;
+      }
+      return a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0;
+    });
+
     return {
-      sessions: sessionRecords,
-      coverage,
-      warnings,
+      sessions: allSessions,
+      coverage: [...coverage, ...cursorAccount.coverage],
+      warnings: [...warnings, ...cursorAccount.warnings],
     };
   },
 };
